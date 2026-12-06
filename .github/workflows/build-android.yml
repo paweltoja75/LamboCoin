@@ -14,17 +14,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Godot Templates, Keystore & Editor Settings
+      - name: Setup Android Keystore & Godot Settings
         run: |
           mkdir -p ~/.local/share/godot/export_templates
-          cp -r /root/.local/share/godot/export_templates/* ~/.local/share/godot/export_templates/ || true
+          cp -rn /root/.local/share/godot/export_templates/* ~/.local/share/godot/export_templates/ || true
           
           mkdir -p ~/.android
           keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore ~/.android/debug.keystore -storepass android -dname "CN=Android Debug,O=Android,C=US" -validity 9999
           
           JAVA_PATH=$(dirname $(dirname $(readlink -f $(which javac))))
           SDK_PATH=${ANDROID_SDK_ROOT:-/usr/lib/android-sdk}
-          KEYSTORE_PATH="$HOME/.android/debug.keystore"
           
           mkdir -p ~/.config/godot
           cat <<EOF > ~/.config/godot/editor_settings-4.tres
@@ -32,18 +31,15 @@ jobs:
           [resource]
           export/android/java_sdk_path = "$JAVA_PATH"
           export/android/android_sdk_path = "$SDK_PATH"
-          export/android/debug_keystore = "$KEYSTORE_PATH"
+          export/android/debug_keystore = "$HOME/.android/debug.keystore"
           export/android/debug_keystore_user = "androiddebugkey"
           export/android/debug_keystore_pass = "android"
           EOF
 
-      - name: Import Project Resources
-        run: |
-          godot --headless --import || true
-
-      - name: Export APK
+      - name: Import & Export APK
         run: |
           mkdir -p build
+          godot --headless --import
           godot --headless --verbose --export-debug "Android" build/LamboCoin.apk
 
       - name: Upload APK Artifact
