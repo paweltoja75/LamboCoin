@@ -3,6 +3,7 @@ name: Build Android APK
 on:
   push:
     branches: [ "main" ]
+  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -36,10 +37,16 @@ jobs:
           export/android/debug_keystore_pass = "android"
           EOF
 
-      - name: Import & Export APK
+      - name: Import project
         run: |
           mkdir -p build
           godot --headless --import
+
+      - name: Run tests
+        run: godot --headless -s res://tests/run_tests.gd
+
+      - name: Export APK
+        run: |
           godot --headless --verbose --export-debug "Android" build/LamboCoin.apk
 
       - name: Upload APK Artifact

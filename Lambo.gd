@@ -1,37 +1,158 @@
-extends CharacterBody2D
+extends Node3D
+# Lambo widziane od tyłu. Zmiana pasa: strzałki / A-D / przesunięcie palcem w bok
+# (albo stuknięcie w lewą/prawą połowę ekranu). Skok: strzałka w górę / spacja /
+# przesunięcie palcem w górę. Przesunięcie w dół = szybkie lądowanie.
+# Power-up zamienia Lambo na ~20 s w latającą Teslę (węzły "Huracan" i "Tesla").
 
-const JUMP_VELOCITY = -820.0
-const GRAVITY = 2400.0
+signal flight_ended
 
-var is_ducking = false
+const Logic = preload("res://lane_logic.gd")
+
+const JUMP_VELOCITY = 9.5
+const GRAVITY = 26.0
+const FAST_FALL_GRAVITY = 80.0
+const LANE_CHANGE_SPEED = 14.0 # jak szybko auto przesuwa się do docelowego pasa
+const FLY_CLIMB_SPEED = 7.0
+const LANDING_GRACE = 1.0 # sekundy nietykalności po wylądowaniu
+
+var lane = 1
+var vertical_velocity = 0.0
+var fast_falling = false
+var controls_enabled = true
+var flight_time_left = 0.0
+var landing_grace_left = 0.0
+var _landing = false
+
+var _touch_start = Vector2.ZERO
+var _touching = false
+
+
+func _ready():
+	position = Vector3(Logic.lane_x(lane), 0.0, 0.0)
+
+
+func is_on_ground() -> bool:
+	return position.y <= 0.0 and vertical_velocity <= 0.0 and not is_flying()
+
+
+# Leci albo jeszcze opada po skończonym locie
+func is_flying() -> bool:
+	return flight_time_left > 0.0 or _landing
+
+
+func is_invulnerable() -> bool:
+	return is_flying() or landing_grace_left > 0.0
+
+
+func start_flying(duration: float = -1.0):
+	flight_time_left = duration if duration > 0.0 else Logic.FLIGHT_DURATION
+	_landing = false
+	vertical_velocity = 0.0
+	fast_falling = false
+	_set_model(true)
+
+
+func change_lane(direction: int):
+	if not controls_enabled:
+		return
+	lane = Logic.clamp_lane(lane + direction)
+
+
+func jump():
+	if controls_enabled and is_on_ground():
+		vertical_velocity = JUMP_VELOCITY
+		fast_falling = false
+
+
+func fast_fall():
+	if controls_enabled and not is_on_ground() and not is_flying():
+		fast_falling = true
+
+
+func _unhandled_input(event):
+	if not controls_enabled:
+		return
+
+	if event.is_action_pressed("ui_left") or (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_A):
+		change_lane(-1)
+	elif event.is_action_pressed("ui_right") or (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_D):
+		change_lane(1)
+	elif event.is_action_pressed("ui_up") or (event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_SPACE, KEY_W]):
+		jump()
+	elif event.is_action_pressed("ui_down") or (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_S):
+		fast_fall()
+	elif event is InputEventScreenTouch:
+		if event.pressed:
+			_touch_start = event.position
+			_touching = true
+		elif _touching:
+			_touching = false
+			_handle_touch_release(event.position)
+
+
+func _handle_touch_release(release_pos: Vector2):
+	match Logic.swipe_direction(release_pos - _touch_start):
+		"left":
+			change_lane(-1)
+		"right":
+			change_lane(1)
+		"up":
+			jump()
+		"down":
+			fast_fall()
+		_:
+			# Krótkie stuknięcie: lewa połowa = pas w lewo, prawa = pas w prawo
+			var width = get_viewport().get_visible_rect().size.x
+			change_lane(-1 if release_pos.x < width * 0.5 else 1)
+
 
 func _physics_process(delta):
-	if not is_on_floor():
-		var current_gravity = GRAVITY * 2.5 if is_ducking else GRAVITY
-		velocity.y += current_gravity * delta
+	# Płynny ruch między pasami + lekki przechył w stronę skrętu
+	var target_x = Logic.lane_x(lane)
+	position.x = move_toward(position.x, target_x, LANE_CHANGE_SPEED * delta)
+	rotation.z = lerp(rotation.z, clampf((position.x - target_x) * 0.12, -0.25, 0.25), 10.0 * delta)
 
-	# Sterowanie: Klawiatura LUB Dotyk (Prawa połowa ekranu = Skok, Lewa = Kucanie)
-	var jump_pressed = Input.is_action_just_pressed("ui_up")
-	var duck_held = Input.is_action_pressed("ui_down")
+	if landing_grace_left > 0.0:
+		landing_grace_left = maxf(0.0, landing_grace_left - delta)
 
-	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-		var touch_pos = get_viewport().get_mouse_position()
-		if touch_pos.x >= 640:
-			jump_pressed = true
-		else:
-			duck_held = true
+	if is_flying():
+		_process_flight(delta)
+		return
 
-	if jump_pressed and is_on_floor() and not is_ducking:
-		velocity.y = JUMP_VELOCITY
+	# Skok i grawitacja
+	if not is_on_ground():
+		var g = FAST_FALL_GRAVITY if fast_falling else GRAVITY
+		vertical_velocity -= g * delta
+		position.y += vertical_velocity * delta
+		if position.y <= 0.0:
+			position.y = 0.0
+			vertical_velocity = 0.0
+			fast_falling = false
 
-	if duck_held:
-		if not is_ducking:
-			duck(true)
-	elif is_ducking:
-		duck(false)
 
-	move_and_slide()
+func _process_flight(delta):
+	if flight_time_left > 0.0:
+		flight_time_left = maxf(0.0, flight_time_left - delta)
+		position.y = move_toward(position.y, Logic.FLY_HEIGHT, FLY_CLIMB_SPEED * delta)
+		# Miganie przez ostatnie 3 sekundy - zaraz koniec lotu
+		var tesla = get_node_or_null("Tesla")
+		if tesla:
+			tesla.visible = flight_time_left > 3.0 or fmod(flight_time_left, 0.4) > 0.2
+		if flight_time_left == 0.0:
+			_landing = true
+	else:
+		position.y = move_toward(position.y, 0.0, FLY_CLIMB_SPEED * 1.3 * delta)
+		if position.y == 0.0:
+			_landing = false
+			landing_grace_left = LANDING_GRACE
+			_set_model(false)
+			flight_ended.emit()
 
-func duck(enable: bool):
-	is_ducking = enable
-	scale.y = 0.5 if enable else 1.0
+
+func _set_model(flying: bool):
+	var huracan = get_node_or_null("Huracan")
+	var tesla = get_node_or_null("Tesla")
+	if huracan:
+		huracan.visible = not flying
+	if tesla:
+		tesla.visible = flying
