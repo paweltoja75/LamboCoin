@@ -1,48 +1,65 @@
 extends Node3D
 # Lambo Coin - widok zza auta (jak w Subway Surfers) na trzypasmowej autostradzie.
 # Lambo stoi w miejscu (z = 0), a droga, auta i monety jadą w stronę kamery (+z).
+# Dzień: gęsty ruch. Noc: mniej aut, ale szybkie i zmieniają pasy (z kierunkowskazem).
 
 const Logic = preload("res://lane_logic.gd")
+const Models = preload("res://models.gd")
 
 const SPAWN_Z = -150.0
 const DESPAWN_Z = 14.0
 const START_SPEED = 24.0 # m/s
 const MAX_SPEED = 60.0
 const ACCELERATION = 0.5 # m/s na sekundę
-const BARRIER_CHANCE = 0.25
+const BARRIER_CHANCE = 0.2
 const COIN_VALUE = 10
 const DASH_SPACING = 8.0
-const BUILDING_SPACING = 14.0
+const BUILDING_SPACING = 12.0
+const LAMP_SPACING = 24.0
+const NIGHT_CAR_LATERAL_SPEED = 7.0
 
-const CAR_COLORS = [
-	Color(0.85, 0.1, 0.15), Color(0.15, 0.35, 0.9), Color(0.95, 0.6, 0.1),
-	Color(0.85, 0.85, 0.9), Color(0.55, 0.2, 0.75), Color(0.1, 0.7, 0.75),
+const DAY_CAR_COLORS = [
+	Color(0.8, 0.08, 0.1), Color(0.1, 0.3, 0.85), Color(0.95, 0.95, 0.97),
+	Color(0.12, 0.12, 0.14), Color(0.6, 0.62, 0.66), Color(0.95, 0.65, 0.1), Color(0.1, 0.55, 0.6),
 ]
+const NIGHT_CAR_COLORS = [Color(1.0, 0.1, 0.6), Color(0.2, 0.9, 1.0), Color(0.6, 0.2, 1.0), Color(1.0, 0.85, 0.1)]
+const BUILDING_WALLS = [Color(0.55, 0.6, 0.68), Color(0.35, 0.4, 0.5), Color(0.62, 0.55, 0.48), Color(0.25, 0.28, 0.34), Color(0.45, 0.5, 0.55)]
+const NEONS = [Color(1.0, 0.1, 0.6), Color(0.1, 0.9, 1.0), Color(1.0, 0.8, 0.0), Color(0.5, 1.0, 0.2), Color(0.6, 0.3, 1.0)]
+const BILLBOARDS = ["₿ HODL", "LAMBO SOON", "TO THE MOON", "WAGMI", "BUY THE DIP"]
 
 var score = 0
 var coins_collected = 0
 var overtaken = 0
 var game_speed = START_SPEED
+var time_alive = 0.0
 var is_game_over = false
 var rng = RandomNumberGenerator.new()
 
 var lambo: Node3D
 var camera: Camera3D
-var obstacles = [] # [{node, size, kind, passed}]
+var obstacles = [] # [{node, size, kind, passed, lane, mult, state, target, timer, blinkers}]
 var coins = [] # [Node3D]
 var powerups = [] # [Node3D] - latające Tesle do zebrania
+var scenery = [] # paski na jezdni, latarnie i budynki, zawijane w pętli
+var _distance_since_row = 0.0
 var _rows_spawned = 0
 var _sky_lane = 1
 var _camera_lift = 0.0
-var scenery = [] # paski na jezdni i budynki, zawijane w pętli
-var _distance_since_row = 0.0
+var _was_night = false
 var _game_over_time = 0.0
 var _shake = 0.0
+
+var env: Environment
+var sky_mat: ProceduralSkyMaterial
+var sun: DirectionalLight3D
+var lamp_material: StandardMaterial3D
+var car_light: OmniLight3D # w nocy oświetla Lambo jak latarnie
 
 var score_label: Label
 var stats_label: Label
 var flight_label: Label
 var hint_label: Label
+var phase_label: Label
 var game_over_label: Label
 var coin_sound: AudioStreamPlayer
 
@@ -51,30 +68,36 @@ func _ready():
 	rng.randomize()
 	setup_environment()
 	setup_road()
+	setup_city()
 	setup_lambo()
 	setup_camera()
 	setup_ui()
+	apply_daylight(0.0)
 
 
 # ---------- Budowanie sceny ----------
 
 func setup_environment():
-	var env = Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.05, 0.05, 0.12)
+	sky_mat = ProceduralSkyMaterial.new()
+	var sky = Sky.new()
+	sky.sky_material = sky_mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_32 # tanio na telefonie
+
+	env = Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.45, 0.45, 0.6)
-	env.ambient_light_energy = 0.7
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.08, 0.06, 0.18)
-	env.fog_density = 0.012
+	env.fog_density = 0.006
+	env.fog_sky_affect = 0.3
 	var world_env = WorldEnvironment.new()
 	world_env.environment = env
 	add_child(world_env)
 
-	var sun = DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50, -25, 0)
-	sun.light_energy = 0.9
+	sun = DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-38, -30, 0)
+	sun.shadow_enabled = false # cienie są drogie na telefonie
 	add_child(sun)
 
 	coin_sound = AudioStreamPlayer.new()
@@ -84,33 +107,50 @@ func setup_environment():
 
 
 func setup_road():
-	var road_width = Logic.LANE_WIDTH * Logic.LANE_COUNT + 1.0
-	add_child(make_box(Vector3(road_width, 0.1, 260), Color(0.14, 0.15, 0.19), Vector3(0, -0.05, -110)))
-	# Pobocza: neonowe krawędzie
+	var road_width = Logic.LANE_WIDTH * Logic.LANE_COUNT + 1.2
+	var asphalt = Models.material(Color(0.16, 0.17, 0.19), 0.0, 0.85)
+	add_child(Models.instance(Models.box(Vector3(road_width, 0.1, 260)), asphalt, Vector3(0, -0.05, -110)))
+	var white = Models.material(Color(0.92, 0.92, 0.9), 0.0, 0.6, 0.3)
+	var curb = Models.material(Color(0.55, 0.55, 0.58), 0.0, 0.8)
+	var sidewalk = Models.material(Color(0.4, 0.4, 0.43), 0.0, 0.9)
+	var ground = Models.material(Color(0.18, 0.22, 0.2), 0.0, 1.0)
 	for side in [-1, 1]:
-		add_child(make_box(Vector3(0.25, 0.15, 260), Color(1.0, 0.8, 0.0), Vector3(side * road_width * 0.5, 0.0, -110), true))
-		add_child(make_box(Vector3(30, 0.05, 260), Color(0.04, 0.05, 0.08), Vector3(side * (road_width * 0.5 + 15), -0.1, -110)))
+		var edge = side * road_width * 0.5
+		add_child(Models.instance(Models.box(Vector3(0.15, 0.02, 260)), white, Vector3(edge - side * 0.35, 0.01, -110)))
+		add_child(Models.instance(Models.box(Vector3(0.3, 0.25, 260)), curb, Vector3(edge + side * 0.15, 0.1, -110)))
+		add_child(Models.instance(Models.box(Vector3(4.0, 0.2, 260)), sidewalk, Vector3(edge + side * 2.3, 0.05, -110)))
+		add_child(Models.instance(Models.box(Vector3(40, 0.1, 260)), ground, Vector3(edge + side * 24, -0.02, -110)))
 
 	# Przerywane linie między pasami
+	var dash_mesh = Models.box(Vector3(0.16, 0.02, 3.0))
 	var z = DESPAWN_Z
 	while z > SPAWN_Z - DASH_SPACING:
 		for i in range(1, Logic.LANE_COUNT):
 			var x = (Logic.lane_x(i - 1) + Logic.lane_x(i)) * 0.5
-			var dash = make_box(Vector3(0.18, 0.02, 3.0), Color(0.9, 0.9, 0.95), Vector3(x, 0.01, z))
+			var dash = Models.instance(dash_mesh, white, Vector3(x, 0.01, z))
 			add_child(dash)
 			scenery.append({"node": dash, "spacing": DASH_SPACING})
 		z -= DASH_SPACING
 
-	# Kryptomiasto: neonowe budynki po bokach
+	# Latarnie
 	z = DESPAWN_Z
+	while z > SPAWN_Z - LAMP_SPACING:
+		for side in [-1, 1]:
+			var lamp = Models.street_lamp(side)
+			lamp.position = Vector3(side * (road_width * 0.5 + 1.0), 0, z)
+			add_child(lamp)
+			scenery.append({"node": lamp, "spacing": LAMP_SPACING})
+			lamp_material = lamp.get_node("Head").material_override
+		z -= LAMP_SPACING
+
+
+func setup_city():
+	var z = DESPAWN_Z
 	while z > SPAWN_Z - BUILDING_SPACING:
 		for side in [-1, 1]:
-			var h = rng.randf_range(6, 22)
-			var hue = rng.randf()
-			var b = Node3D.new()
-			b.position = Vector3(side * rng.randf_range(11, 16), 0, z)
-			b.add_child(make_box(Vector3(5, h, 6), Color(0.09, 0.09, 0.14), Vector3(0, h * 0.5, 0)))
-			b.add_child(make_box(Vector3(5.1, 0.3, 6.1), Color.from_hsv(hue, 0.8, 1.0), Vector3(0, h, 0), true))
+			var text = BILLBOARDS[rng.randi_range(0, BILLBOARDS.size() - 1)] if rng.randf() < 0.3 else ""
+			var b = Models.building(rng, BUILDING_WALLS, NEONS[rng.randi_range(0, NEONS.size() - 1)], text)
+			b.position = Vector3(side * rng.randf_range(14.0, 18.0), 0, z + rng.randf_range(-1.5, 1.5))
 			add_child(b)
 			scenery.append({"node": b, "spacing": BUILDING_SPACING})
 		z -= BUILDING_SPACING
@@ -120,48 +160,79 @@ func setup_lambo():
 	lambo = Node3D.new()
 	lambo.name = "Lambo"
 	lambo.set_script(load("res://Lambo.gd"))
-	lambo.add_child(make_huracan())
-	var tesla = make_tesla()
+	var huracan = Models.huracan()
+	# Zielone podświetlenie podwozia
+	huracan.add_child(Models.instance(Models.box(Vector3(1.6, 0.02, 3.4)), Models.material(Color(0.2, 1.0, 0.3), 0.0, 0.5, 2.0), Vector3(0, 0.06, 0)))
+	lambo.add_child(huracan)
+	var tesla = Models.tesla()
+	add_tesla_smoke(tesla)
 	tesla.visible = false
 	lambo.add_child(tesla)
 	add_child(lambo)
+	car_light = OmniLight3D.new()
+	car_light.position = Vector3(0, 3.5, 2.5)
+	car_light.omni_range = 9.0
+	car_light.light_color = Color(1.0, 0.9, 0.75)
+	lambo.add_child(car_light)
 
 
-# Zielone Lamborghini Huracan
-func make_huracan() -> Node3D:
-	var car = Node3D.new()
-	car.name = "Huracan"
-	var green = Color(0.1, 0.85, 0.25)
-	var s = Logic.LAMBO_SIZE
-	car.add_child(make_box(Vector3(s.x, 0.45, s.z), green, Vector3(0, 0.38, 0)))
-	car.add_child(make_box(Vector3(s.x * 0.7, 0.4, s.z * 0.45), Color(0.05, 0.3, 0.12), Vector3(0, 0.78, 0.15)))
-	car.add_child(make_box(Vector3(s.x, 0.08, 0.35), green, Vector3(0, 0.95, s.z * 0.5 - 0.2))) # spoiler
-	for side in [-1, 1]:
-		car.add_child(make_box(Vector3(0.45, 0.14, 0.08), Color(1, 0.1, 0.1), Vector3(side * 0.6, 0.45, s.z * 0.5 + 0.01), true))
-	add_wheels(car, s)
-	return car
+# Biały dym spod czterech kół (w dół) i "hiperdopalacz" z tyłu
+func add_tesla_smoke(tesla: Node3D):
+	for z in [-1.3, 1.3]:
+		for side in [-1, 1]:
+			var p = make_smoke(26, 0.6, 0.22)
+			p.position = Vector3(side * 0.92, 0.05, z)
+			p.direction = Vector3(0, -1, 0.5)
+			p.spread = 18.0
+			p.initial_velocity_min = 4.0
+			p.initial_velocity_max = 6.0
+			tesla.add_child(p)
+	var boost = make_smoke(70, 0.5, 0.26)
+	boost.position = Vector3(0, 0.55, 2.1)
+	boost.direction = Vector3(0, 0, 1)
+	boost.spread = 7.0
+	boost.initial_velocity_min = 16.0
+	boost.initial_velocity_max = 22.0
+	boost.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	boost.emission_box_extents = Vector3(0.6, 0.15, 0.05)
+	tesla.add_child(boost)
 
 
-# Latająca Tesla: biała, ze skrzydełkami i niebieskimi dyszami
-func make_tesla() -> Node3D:
-	var car = Node3D.new()
-	car.name = "Tesla"
-	var s = Logic.LAMBO_SIZE
-	var white = Color(0.92, 0.93, 0.96)
-	car.add_child(make_box(Vector3(s.x, 0.5, s.z), white, Vector3(0, 0.4, 0)))
-	car.add_child(make_box(Vector3(s.x * 0.75, 0.45, s.z * 0.55), Color(0.05, 0.05, 0.08), Vector3(0, 0.85, 0.05)))
-	car.add_child(make_box(Vector3(s.x * 0.1, 0.06, s.z), Color(0.9, 0.1, 0.15), Vector3(0, 1.08, 0.05), true))
-	for side in [-1, 1]:
-		car.add_child(make_box(Vector3(1.1, 0.08, 1.2), white, Vector3(side * (s.x * 0.5 + 0.5), 0.5, 0.4))) # skrzydła
-		car.add_child(make_box(Vector3(0.5, 0.2, 0.5), Color(0.2, 0.8, 1.0), Vector3(side * 0.55, 0.1, s.z * 0.5 - 0.3), true)) # dysze
-		car.add_child(make_box(Vector3(0.5, 0.12, 0.08), Color(1, 0.1, 0.1), Vector3(side * 0.55, 0.5, s.z * 0.5 + 0.01), true))
-	return car
+func make_smoke(amount: int, lifetime: float, size: float) -> CPUParticles3D:
+	var p = CPUParticles3D.new()
+	p.amount = amount
+	p.lifetime = lifetime
+	p.emitting = false
+	p.local_coords = false
+	p.gravity = Vector3(0, 0.5, 0)
+	var mesh = SphereMesh.new()
+	mesh.radius = size
+	mesh.height = size * 2.0
+	mesh.radial_segments = 8
+	mesh.rings = 4
+	var mat = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.vertex_color_use_as_albedo = true
+	mesh.material = mat
+	p.mesh = mesh
+	var ramp = Gradient.new()
+	ramp.set_color(0, Color(1, 1, 1, 0.85))
+	ramp.set_color(1, Color(0.85, 0.95, 1.0, 0.0))
+	p.color_ramp = ramp
+	var curve = Curve.new()
+	curve.add_point(Vector2(0, 0.5))
+	curve.add_point(Vector2(1, 1.0))
+	p.scale_amount_curve = curve
+	p.scale_amount_min = 1.0
+	p.scale_amount_max = 2.2
+	return p
 
 
 func setup_camera():
 	camera = Camera3D.new()
 	camera.fov = 65
-	camera.far = 400
+	camera.far = 300
 	add_child(camera)
 	camera.look_at_from_position(Vector3(0, 3.8, 7.5), Vector3(0, 0.8, -10))
 
@@ -169,40 +240,89 @@ func setup_camera():
 func setup_ui():
 	var ui = CanvasLayer.new()
 	add_child(ui)
+	# Kontener na cały ekran: etykiety trzymają się rogów na każdym telefonie
+	var hud = Control.new()
+	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(hud)
 
-	score_label = make_label(40, Vector2(30, 20))
+	score_label = make_label(44)
 	score_label.text = "BTC SCORE: 0"
-	ui.add_child(score_label)
+	score_label.position = Vector2(30, 20)
+	hud.add_child(score_label)
 
-	stats_label = make_label(26, Vector2(30, 72))
-	ui.add_child(stats_label)
+	stats_label = make_label(28)
+	stats_label.position = Vector2(30, 76)
+	hud.add_child(stats_label)
 	update_stats()
 
-	flight_label = make_label(34, Vector2(0, 20))
-	flight_label.size = Vector2(1250, 50)
+	flight_label = make_label(36)
+	flight_label.add_theme_color_override("font_color", Color(0.5, 0.95, 1.0))
 	flight_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	flight_label.add_theme_color_override("font_color", Color(0.4, 0.9, 1.0))
+	flight_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	flight_label.offset_left = -560
+	flight_label.offset_right = -30
+	flight_label.offset_top = 20
 	flight_label.visible = false
-	ui.add_child(flight_label)
+	hud.add_child(flight_label)
 
-	hint_label = make_label(28, Vector2(0, 140))
-	hint_label.size = Vector2(1280, 60)
+	phase_label = make_label(40)
+	phase_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	phase_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	phase_label.offset_top = 130
+	phase_label.modulate.a = 0.0
+	hud.add_child(phase_label)
+
+	hint_label = make_label(30)
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint_label.text = "Przesuń w bok = zmiana pasa, w górę = skok. Zbierz niebieską Teslę, by latać!"
-	ui.add_child(hint_label)
+	hint_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	hint_label.offset_top = 190
+	hint_label.text = "Przesuń w bok = zmiana pasa, w górę = skok.\nZbierz niebieską Teslę, by latać!"
+	hud.add_child(hint_label)
 
-	game_over_label = make_label(40, Vector2(0, 250))
-	game_over_label.size = Vector2(1280, 200)
+	game_over_label = make_label(42)
+	game_over_label.set_anchors_preset(Control.PRESET_FULL_RECT)
 	game_over_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	game_over_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	game_over_label.visible = false
-	ui.add_child(game_over_label)
+	hud.add_child(game_over_label)
+
+
+# ---------- Dzień / noc ----------
+
+func apply_daylight(d: float):
+	var dusk = 1.0 - absf(d * 2.0 - 1.0) # 1 w połowie zmierzchu
+	sky_mat.sky_top_color = Color(0.22, 0.48, 0.9).lerp(Color(0.01, 0.01, 0.06), d)
+	sky_mat.sky_horizon_color = Color(0.72, 0.84, 0.96).lerp(Color(0.1, 0.06, 0.2), d).lerp(Color(1.0, 0.5, 0.25), dusk * 0.6)
+	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
+	sky_mat.ground_bottom_color = Color(0.2, 0.22, 0.25).lerp(Color(0.02, 0.02, 0.04), d)
+	sun.light_color = Color(1.0, 0.97, 0.9).lerp(Color(0.5, 0.6, 1.0), d).lerp(Color(1.0, 0.6, 0.35), dusk * 0.5)
+	sun.light_energy = lerpf(1.25, 0.25, d)
+	env.ambient_light_color = Color(0.7, 0.75, 0.85).lerp(Color(0.25, 0.25, 0.45), d)
+	env.ambient_light_energy = lerpf(0.6, 0.55, d)
+	env.fog_density = lerpf(0.0035, 0.007, d)
+	env.fog_light_color = Color(0.75, 0.82, 0.92).lerp(Color(0.08, 0.05, 0.16), d)
+	for mat in Models.facade_materials():
+		mat.emission_energy_multiplier = lerpf(0.1, 1.6, d)
+	car_light.light_energy = lerpf(0.0, 2.0, d)
+	car_light.visible = d > 0.05
+	if lamp_material:
+		lamp_material.emission_energy_multiplier = lerpf(0.2, 5.0, d)
+
+
+func show_phase_message(text: String, color: Color):
+	phase_label.text = text
+	phase_label.add_theme_color_override("font_color", color)
+	phase_label.modulate.a = 1.0
 
 
 # ---------- Pętla gry ----------
 
 func _physics_process(delta):
-	if hint_label.visible and hint_label.modulate.a > 0.0:
+	if hint_label.modulate.a > 0.0:
 		hint_label.modulate.a = maxf(0.0, hint_label.modulate.a - delta * 0.2)
+	if phase_label.modulate.a > 0.0:
+		phase_label.modulate.a = maxf(0.0, phase_label.modulate.a - delta * 0.3)
 
 	if _shake > 0.0:
 		_shake = maxf(0.0, _shake - delta)
@@ -217,6 +337,18 @@ func _physics_process(delta):
 	if is_game_over:
 		return
 
+	time_alive += delta
+	apply_daylight(Logic.darkness(time_alive))
+	var night = Logic.is_night(time_alive)
+	if night != _was_night:
+		_was_night = night
+		if night:
+			# Pusta przerwa, żeby szybkie nocne auta nie dogoniły dziennego ruchu
+			_distance_since_row = -Logic.NIGHT_SAFE_GAP
+			show_phase_message("NOC: szybkie auta zmieniają pasy!", Color(1.0, 0.4, 0.8))
+		else:
+			show_phase_message("DZIEŃ: duży ruch", Color(1.0, 0.9, 0.4))
+
 	game_speed = minf(MAX_SPEED, game_speed + ACCELERATION * delta)
 	var step = game_speed * delta
 
@@ -228,21 +360,9 @@ func _physics_process(delta):
 			var span = ceilf((DESPAWN_Z - SPAWN_Z) / item["spacing"] + 1.0) * item["spacing"]
 			node.position.z -= span
 
-	for i in range(obstacles.size() - 1, -1, -1):
-		var obs = obstacles[i]
-		var node = obs["node"]
-		node.position.z += step
-		if not obs["passed"] and node.position.z - obs["size"].z * 0.5 > lambo.position.z + Logic.LAMBO_SIZE.z * 0.5:
-			obs["passed"] = true
-			if obs["kind"] == "car":
-				overtaken += 1
-				update_stats()
-		if node.position.z > DESPAWN_Z:
-			node.queue_free()
-			obstacles.remove_at(i)
-		elif not lambo.is_invulnerable() and Logic.hits_obstacle(lambo.position, node.position, obs["size"]):
-			crash()
-			return
+	update_traffic(delta, step)
+	if is_game_over:
+		return
 
 	for i in range(coins.size() - 1, -1, -1):
 		var coin = coins[i]
@@ -279,9 +399,82 @@ func _physics_process(delta):
 	update_stats()
 
 
+func update_traffic(delta: float, step: float):
+	for i in range(obstacles.size() - 1, -1, -1):
+		var obs = obstacles[i]
+		var node = obs["node"]
+		node.position.z += step * obs["mult"]
+		if obs["state"] != "":
+			update_lane_change(obs, delta)
+		if not obs["passed"] and node.position.z - obs["size"].z * 0.5 > lambo.position.z + Logic.LAMBO_SIZE.z * 0.5:
+			obs["passed"] = true
+			if obs["kind"] == "car":
+				overtaken += 1
+		if node.position.z > DESPAWN_Z:
+			node.queue_free()
+			obstacles.remove_at(i)
+		elif not lambo.is_invulnerable() and Logic.hits_obstacle(lambo.position, node.position, obs["size"]):
+			crash()
+			return
+
+
+# Nocne auta: kierunkowskaz, a potem zjazd na sąsiedni pas (tylko gdy bezpiecznie)
+func update_lane_change(obs: Dictionary, delta: float):
+	var node = obs["node"]
+	var z = node.position.z
+	match obs["state"]:
+		"idle":
+			if z > -120.0 and z < -60.0:
+				var dir = -1 if rng.randf() < 0.5 else 1
+				if obs["lane"] + dir < 0 or obs["lane"] + dir >= Logic.LANE_COUNT:
+					dir = -dir
+				var target = obs["lane"] + dir
+				if Logic.lane_change_is_safe(target, z, traffic_snapshot(obs)):
+					obs["target"] = target
+					obs["timer"] = Logic.BLINK_TIME
+					obs["state"] = "blinking"
+			elif z >= -60.0:
+				obs["state"] = "" # za blisko, już nie zmieni pasa
+		"blinking":
+			obs["timer"] -= delta
+			var side = 0 if obs["target"] < obs["lane"] else 1
+			obs["blinkers"][side].visible = fmod(obs["timer"], 0.3) > 0.15
+			if obs["timer"] <= 0.0:
+				if z < -25.0 and Logic.lane_change_is_safe(obs["target"], z, traffic_snapshot(obs)):
+					obs["lane"] = obs["target"]
+					obs["state"] = "moving"
+				else:
+					obs["blinkers"][side].visible = false
+					obs["target"] = obs["lane"]
+					obs["state"] = ""
+		"moving":
+			var tx = Logic.lane_x(obs["lane"])
+			obs["blinkers"][0 if tx < node.position.x else 1].visible = fmod(Time.get_ticks_msec() / 1000.0, 0.3) > 0.15
+			node.position.x = move_toward(node.position.x, tx, NIGHT_CAR_LATERAL_SPEED * delta)
+			if node.position.x == tx:
+				for b in obs["blinkers"]:
+					b.visible = false
+				obs["state"] = ""
+
+
+# Gdzie są pozostałe przeszkody (z pasem docelowym aut, które właśnie skręcają)
+func traffic_snapshot(except: Dictionary) -> Array:
+	var result = []
+	for o in obstacles:
+		if o == except:
+			continue
+		result.append({"lane": o["lane"], "z": o["node"].position.z})
+		if o["target"] != o["lane"]:
+			result.append({"lane": o["target"], "z": o["node"].position.z})
+		# Auto w trakcie zjazdu zajmuje jeszcze stary pas
+		var on_lane = roundi(o["node"].position.x / Logic.LANE_WIDTH) + 1
+		if on_lane != o["lane"]:
+			result.append({"lane": on_lane, "z": o["node"].position.z})
+	return result
+
+
 func row_gap() -> float:
-	# Im szybciej, tym większe odstępy, żeby był czas na reakcję
-	return 22.0 + game_speed * 0.25
+	return Logic.row_gap(game_speed, Logic.is_night(time_alive))
 
 
 func _unhandled_input(event):
@@ -305,10 +498,15 @@ func spawn_row(z: float):
 	if not Logic.ground_rows_allowed(lambo.flight_time_left, game_speed, absf(SPAWN_Z)):
 		return
 
-	var blocked = Logic.pick_blocked_lanes(rng, Logic.max_blocked_for_speed(game_speed))
+	var night = Logic.is_night(time_alive)
+	var blocked = Logic.pick_blocked_lanes(rng, Logic.max_blocked(game_speed, night))
 	var barrier_lanes = []
 	for lane in blocked:
-		if rng.randf() < BARRIER_CHANCE:
+		if night:
+			var obs = spawn_obstacle("car", lane, z, "sport")
+			if rng.randf() < Logic.NIGHT_LANE_CHANGE_CHANCE:
+				obs["state"] = "idle"
+		elif rng.randf() < BARRIER_CHANCE:
 			spawn_obstacle("barrier", lane, z)
 			barrier_lanes.append(lane)
 		else:
@@ -345,13 +543,70 @@ func spawn_sky_coins(z: float):
 		spawn_coin(_sky_lane, z + i * spacing, Logic.FLY_HEIGHT + 0.5)
 
 
+# kind: "car" albo "barrier". model: "sedan"/"suv"/"van"/"sport" (puste = losowy dzienny)
+func spawn_obstacle(kind: String, lane: int, z: float, model: String = "") -> Dictionary:
+	var node: Node3D
+	var size: Vector3
+	var mult = 1.0
+	var blinkers = []
+	if kind == "car":
+		size = Logic.CAR_SIZE
+		if model == "":
+			var r = rng.randf()
+			model = "sedan" if r < 0.45 else ("suv" if r < 0.75 else "van")
+		var colors = NIGHT_CAR_COLORS if model == "sport" else DAY_CAR_COLORS
+		node = Models.traffic_car(model, colors[rng.randi_range(0, colors.size() - 1)])
+		if model == "sport":
+			mult = Logic.NIGHT_SPEED_MULT
+			blinkers = [Models.blinker(node, -1), Models.blinker(node, 1)]
+	else:
+		size = Logic.BARRIER_SIZE
+		node = make_barrier()
+	node.position = Vector3(Logic.lane_x(lane), 0, z)
+	add_child(node)
+	var obs = {"node": node, "size": size, "kind": kind, "passed": false, "lane": lane,
+		"mult": mult, "state": "", "target": lane, "timer": 0.0, "blinkers": blinkers}
+	obstacles.append(obs)
+	return obs
+
+
+# Bariera drogowa w biało-czerwone pasy ("czerwona świeca")
+func make_barrier() -> Node3D:
+	var node = Node3D.new()
+	var s = Logic.BARRIER_SIZE
+	var red = Models.material(Color(0.9, 0.1, 0.12), 0.0, 0.5, 0.6)
+	var white = Models.material(Color(0.95, 0.95, 0.95), 0.0, 0.5, 0.3)
+	var stripe_w = s.x / 5.0
+	for i in range(5):
+		var mat = red if i % 2 == 0 else white
+		node.add_child(Models.instance(Models.box(Vector3(stripe_w, 0.35, s.z * 0.5)), mat, Vector3(-s.x * 0.5 + stripe_w * (i + 0.5), s.y - 0.2, 0)))
+	var leg = Models.material(Color(0.2, 0.2, 0.22), 0.6, 0.4)
+	for side in [-1, 1]:
+		node.add_child(Models.instance(Models.box(Vector3(0.12, s.y, 0.5)), leg, Vector3(side * (s.x * 0.5 - 0.2), s.y * 0.5, 0)))
+	node.add_child(Models.instance(Models.box(Vector3(0.2, 0.2, 0.2)), Models.material(Color(1, 0.6, 0), 0.0, 0.5, 4.0), Vector3(0, s.y + 0.1, 0)))
+	return node
+
+
+func spawn_coin(lane: int, z: float, height: float) -> Node3D:
+	var coin = Node3D.new()
+	var disc = Models.instance(Models.cylinder(Logic.COIN_RADIUS, 0.14, 20), Models.material(Color(1.0, 0.78, 0.1), 0.9, 0.25, 0.8))
+	disc.rotation.x = PI / 2 # moneta stoi pionowo, front do kamery
+	coin.add_child(disc)
+	var mark = Models.instance(Models.cylinder(Logic.COIN_RADIUS * 0.6, 0.16, 20), Models.material(Color(1.0, 0.6, 0.0), 0.9, 0.3, 1.2))
+	mark.rotation.x = PI / 2
+	coin.add_child(mark)
+	coin.position = Vector3(Logic.lane_x(lane), height, z)
+	add_child(coin)
+	coins.append(coin)
+	return coin
+
+
 func spawn_powerup(lane: int, z: float) -> Node3D:
 	var p = Node3D.new()
 	p.position = Vector3(Logic.lane_x(lane), 1.0, z)
-	var icon = make_tesla()
-	icon.visible = true
+	var icon = Models.tesla()
 	icon.scale = Vector3.ONE * 0.45
-	icon.position.y = -0.2
+	icon.position.y = -0.3
 	p.add_child(icon)
 	# Świecąca aureola, żeby było widać z daleka
 	var ring = MeshInstance3D.new()
@@ -359,48 +614,12 @@ func spawn_powerup(lane: int, z: float) -> Node3D:
 	torus.inner_radius = 0.9
 	torus.outer_radius = 1.1
 	ring.mesh = torus
-	ring.material_override = make_material(Color(0.2, 0.8, 1.0), true)
+	ring.material_override = Models.material(Color(0.2, 0.8, 1.0), 0.0, 0.5, 2.5)
 	ring.rotation.x = PI / 2
 	p.add_child(ring)
 	add_child(p)
 	powerups.append(p)
 	return p
-
-
-func spawn_obstacle(kind: String, lane: int, z: float) -> Node3D:
-	var node = Node3D.new()
-	node.position = Vector3(Logic.lane_x(lane), 0, z)
-	var size: Vector3
-	if kind == "car":
-		size = Logic.CAR_SIZE
-		var color = CAR_COLORS[rng.randi_range(0, CAR_COLORS.size() - 1)]
-		node.add_child(make_box(Vector3(size.x, size.y * 0.5, size.z), color, Vector3(0, size.y * 0.3, 0)))
-		node.add_child(make_box(Vector3(size.x * 0.85, size.y * 0.4, size.z * 0.5), color.darkened(0.4), Vector3(0, size.y * 0.75, 0.2)))
-		for side in [-1, 1]:
-			node.add_child(make_box(Vector3(0.4, 0.15, 0.08), Color(1, 0.15, 0.1), Vector3(side * 0.7, size.y * 0.4, size.z * 0.5 + 0.01), true))
-		add_wheels(node, size)
-	else:
-		size = Logic.BARRIER_SIZE
-		node.add_child(make_box(size, Color(0.95, 0.15, 0.2), Vector3(0, size.y * 0.5, 0), true))
-	add_child(node)
-	obstacles.append({"node": node, "size": size, "kind": kind, "passed": false})
-	return node
-
-
-func spawn_coin(lane: int, z: float, height: float) -> Node3D:
-	var coin = MeshInstance3D.new()
-	var mesh = CylinderMesh.new()
-	mesh.top_radius = Logic.COIN_RADIUS
-	mesh.bottom_radius = Logic.COIN_RADIUS
-	mesh.height = 0.15
-	coin.mesh = mesh
-	coin.material_override = make_material(Color(1.0, 0.8, 0.0), true)
-	coin.position = Vector3(Logic.lane_x(lane), height, z)
-	coin.rotation.x = PI / 2 # moneta stoi pionowo, front do kamery
-	coin.rotation_order = EULER_ORDER_YXZ
-	add_child(coin)
-	coins.append(coin)
-	return coin
 
 
 # ---------- Zdarzenia ----------
@@ -419,7 +638,7 @@ func crash():
 	_game_over_time = Time.get_ticks_msec() / 1000.0
 	_shake = 0.5
 	lambo.controls_enabled = false
-	game_over_label.text = "REKT! Wypadek na autostradzie!\nWynik: %d   Wyprzedzone auta: %d\nKliknij / Dotknij, aby zagrać ponownie" % [score, overtaken]
+	game_over_label.text = "REKT! Wypadek na autostradzie!\nWynik: %d   Wyprzedzone auta: %d\nDotknij, aby zagrać ponownie" % [score, overtaken]
 	game_over_label.visible = true
 
 
@@ -430,45 +649,10 @@ func update_stats():
 
 # ---------- Pomocnicze ----------
 
-func make_material(color: Color, emissive: bool = false) -> StandardMaterial3D:
-	var mat = StandardMaterial3D.new()
-	mat.albedo_color = color
-	if emissive:
-		mat.emission_enabled = true
-		mat.emission = color
-		mat.emission_energy_multiplier = 1.5
-	return mat
-
-
-func make_box(size: Vector3, color: Color, pos: Vector3, emissive: bool = false) -> MeshInstance3D:
-	var mi = MeshInstance3D.new()
-	var mesh = BoxMesh.new()
-	mesh.size = size
-	mi.mesh = mesh
-	mi.material_override = make_material(color, emissive)
-	mi.position = pos
-	return mi
-
-
-func add_wheels(parent: Node3D, body_size: Vector3):
-	for sx in [-1, 1]:
-		for sz in [-1, 1]:
-			var wheel = MeshInstance3D.new()
-			var mesh = CylinderMesh.new()
-			mesh.top_radius = 0.32
-			mesh.bottom_radius = 0.32
-			mesh.height = 0.3
-			wheel.mesh = mesh
-			wheel.material_override = make_material(Color(0.05, 0.05, 0.05))
-			wheel.rotation.z = PI / 2
-			wheel.position = Vector3(sx * body_size.x * 0.5, 0.32, sz * body_size.z * 0.32)
-			parent.add_child(wheel)
-
-
-func make_label(font_size: int, pos: Vector2) -> Label:
+func make_label(font_size: int) -> Label:
 	var label = Label.new()
-	label.position = pos
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_font_size_override("font_size", font_size)
 	label.add_theme_color_override("font_outline_color", Color.BLACK)
-	label.add_theme_constant_override("outline_size", 6)
+	label.add_theme_constant_override("outline_size", 8)
 	return label

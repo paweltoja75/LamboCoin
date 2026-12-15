@@ -11,7 +11,7 @@ const Logic = preload("res://lane_logic.gd")
 const JUMP_VELOCITY = 9.5
 const GRAVITY = 26.0
 const FAST_FALL_GRAVITY = 80.0
-const LANE_CHANGE_SPEED = 14.0 # jak szybko auto przesuwa się do docelowego pasa
+const LANE_CHANGE_SPEED = 32.0 # m/s w bok: zmiana pasa trwa ok. 0,1 s
 const FLY_CLIMB_SPEED = 7.0
 const LANDING_GRACE = 1.0 # sekundy nietykalności po wylądowaniu
 
@@ -25,6 +25,8 @@ var _landing = false
 
 var _touch_start = Vector2.ZERO
 var _touching = false
+var _swiped = false # w tym dotknięciu gest już zadziałał
+const SWIPE_TRIGGER = 40.0 # pikseli - gest działa od razu w trakcie przesuwania
 
 
 func _ready():
@@ -85,13 +87,23 @@ func _unhandled_input(event):
 		if event.pressed:
 			_touch_start = event.position
 			_touching = true
+			_swiped = false
 		elif _touching:
 			_touching = false
-			_handle_touch_release(event.position)
+			if not _swiped:
+				_swiped = _apply_swipe(event.position - _touch_start, SWIPE_TRIGGER)
+			if not _swiped:
+				# Krótkie stuknięcie: lewa połowa = pas w lewo, prawa = pas w prawo
+				var width = get_viewport().get_visible_rect().size.x
+				change_lane(-1 if event.position.x < width * 0.5 else 1)
+	elif event is InputEventScreenDrag and _touching and not _swiped:
+		# Jak w Subway Surfers: pas zmienia się od razu, bez czekania na puszczenie palca
+		_swiped = _apply_swipe(event.position - _touch_start, SWIPE_TRIGGER)
 
 
-func _handle_touch_release(release_pos: Vector2):
-	match Logic.swipe_direction(release_pos - _touch_start):
+# Zwraca true, jeśli ruch palca był gestem i został wykonany.
+func _apply_swipe(delta: Vector2, min_distance: float) -> bool:
+	match Logic.swipe_direction(delta, min_distance):
 		"left":
 			change_lane(-1)
 		"right":
@@ -101,9 +113,8 @@ func _handle_touch_release(release_pos: Vector2):
 		"down":
 			fast_fall()
 		_:
-			# Krótkie stuknięcie: lewa połowa = pas w lewo, prawa = pas w prawo
-			var width = get_viewport().get_visible_rect().size.x
-			change_lane(-1 if release_pos.x < width * 0.5 else 1)
+			return false
+	return true
 
 
 func _physics_process(delta):
@@ -156,3 +167,7 @@ func _set_model(flying: bool):
 		huracan.visible = not flying
 	if tesla:
 		tesla.visible = flying
+		# Dym spod kół i biały "hiperdopalacz" z tyłu
+		for child in tesla.get_children():
+			if child is CPUParticles3D:
+				child.emitting = flying

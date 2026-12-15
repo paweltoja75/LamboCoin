@@ -26,6 +26,7 @@ func _initialize():
 	test_coin_collisions()
 	test_swipes()
 	test_flight_logic()
+	test_day_night_logic()
 	await test_game_scene()
 	print("%d passed, %d failed" % [passed, failures])
 	quit(1 if failures > 0 else 0)
@@ -114,6 +115,77 @@ func test_flight_logic():
 	check(Logic.FLY_HEIGHT > Logic.CAR_SIZE.y + 1.0, "Tesla leci nad autami")
 
 
+func test_day_night_logic():
+	check(Logic.darkness(0.0) == 0.0 and Logic.darkness(Logic.DAY_LENGTH - 1.0) == 0.0, "gra zaczyna się w dzień")
+	var mid_night = Logic.DAY_LENGTH + Logic.DUSK_LENGTH + Logic.NIGHT_LENGTH * 0.5
+	check(Logic.darkness(mid_night) == 1.0 and Logic.is_night(mid_night), "potem przychodzi noc")
+	var dusk = Logic.darkness(Logic.DAY_LENGTH + Logic.DUSK_LENGTH * 0.5)
+	check(dusk > 0.0 and dusk < 1.0, "zmierzch jest płynny")
+	check(Logic.darkness(Logic.CYCLE_LENGTH + 1.0) == 0.0, "po nocy wraca dzień")
+	check(Logic.row_gap(30.0, false) < Logic.row_gap(30.0, true), "w dzień ruch jest gęstszy niż w nocy")
+	check(Logic.max_blocked(50.0, false) == 2 and Logic.max_blocked(50.0, true) == 1, "w nocy mniej aut naraz")
+	check(Logic.NIGHT_SPEED_MULT > 1.0, "nocne auta jadą szybciej")
+	# Zmiana pasa nocnego auta
+	check(Logic.lane_change_is_safe(1, -80.0, []), "pusty pas: można zjechać")
+	check(not Logic.lane_change_is_safe(3, -80.0, []), "nie można zjechać poza drogę")
+	check(not Logic.lane_change_is_safe(1, -80.0, [{"lane": 1, "z": -75.0}]), "nie wjeżdża w inne auto")
+	check(not Logic.lane_change_is_safe(1, -80.0, [{"lane": 2, "z": -82.0}, {"lane": 0, "z": -78.0}]), "nigdy nie zamyka wszystkich trzech pasów")
+	check(Logic.lane_change_is_safe(1, -80.0, [{"lane": 1, "z": -120.0}]), "auto daleko nie przeszkadza")
+
+
+func test_night_traffic(main):
+	# Nocne auto miga i zjeżdża na wolny pas; nie zamyka wszystkich pasów
+	main.time_alive = Logic.DAY_LENGTH + Logic.DUSK_LENGTH + 5.0
+	main._was_night = true # bez automatycznej przerwy w ruchu podczas testu
+	var obs = main.spawn_obstacle("car", 0, -110.0, "sport")
+	obs["state"] = "idle"
+	check(obs["mult"] > 1.0, "nocne auto jest szybsze")
+	var saw_blink = false
+	for i in range(90):
+		await physics_frame
+		saw_blink = saw_blink or obs["blinkers"][1].visible
+	check(saw_blink, "przed zmianą pasa miga kierunkowskaz")
+	check(obs["lane"] == 1 and is_equal_approx(obs["node"].position.x, Logic.lane_x(1)), "nocne auto zjeżdża na sąsiedni pas")
+	obs["node"].queue_free()
+	main.obstacles.erase(obs)
+
+	var a = main.spawn_obstacle("car", 1, -100.0, "sport")
+	var b = main.spawn_obstacle("car", 2, -100.0, "sport")
+	a["state"] = "idle"
+	for i in range(90):
+		await physics_frame
+	check(a["lane"] != 2, "auto nie wjeżdża na zajęty pas")
+	var lanes = {a["lane"]: true, b["lane"]: true}
+	check(lanes.size() == 2, "dalej jest wolny pas")
+	for o in [a, b]:
+		o["node"].queue_free()
+		main.obstacles.erase(o)
+	main.time_alive = 0.0
+	main._was_night = false
+
+
+func test_instant_swipe(lambo):
+	# Pas zmienia się już w trakcie przesuwania palca, bez puszczania
+	var start_lane = lambo.lane
+	var press = InputEventScreenTouch.new()
+	press.pressed = true
+	press.position = Vector2(640, 400)
+	lambo._unhandled_input(press)
+	var drag = InputEventScreenDrag.new()
+	drag.position = Vector2(560, 405)
+	lambo._unhandled_input(drag)
+	check(lambo.lane == start_lane - 1, "swipe w lewo zmienia pas od razu")
+	drag.position = Vector2(400, 410)
+	lambo._unhandled_input(drag)
+	check(lambo.lane == start_lane - 1, "jeden swipe = jeden pas")
+	var release = InputEventScreenTouch.new()
+	release.pressed = false
+	release.position = Vector2(400, 410)
+	lambo._unhandled_input(release)
+	check(lambo.lane == start_lane - 1, "puszczenie palca nie zmienia pasa drugi raz")
+	lambo.change_lane(start_lane - lambo.lane)
+
+
 func test_flying_tesla(main):
 	var lambo = main.lambo
 	var huracan = lambo.get_node("Huracan")
@@ -167,12 +239,13 @@ func test_game_scene():
 	var lambo = main.lambo
 	check(lambo != null and lambo.lane == 1, "Lambo startuje na środkowym pasie")
 
+	test_instant_swipe(lambo)
 	lambo.change_lane(1)
 	lambo.change_lane(1)
 	check(lambo.lane == 2, "zmiana pasa zatrzymuje się na prawym pasie")
-	for i in range(30):
+	for i in range(8):
 		await physics_frame
-	check(is_equal_approx(lambo.position.x, Logic.lane_x(2)), "Lambo dojeżdża do prawego pasa")
+	check(is_equal_approx(lambo.position.x, Logic.lane_x(2)), "zmiana pasa trwa ułamek sekundy")
 
 	lambo.jump()
 	for i in range(5):
@@ -203,6 +276,7 @@ func test_game_scene():
 	check(main.score == 10 and main.coins_collected == 1, "zebranie monety daje 10 punktów")
 
 	await test_flying_tesla(main)
+	await test_night_traffic(main)
 	for obs in main.obstacles:
 		obs["node"].queue_free()
 	main.obstacles.clear()
