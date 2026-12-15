@@ -36,6 +36,8 @@ jobs:
           export/android/debug_keystore_user = "androiddebugkey"
           export/android/debug_keystore_pass = "android"
           EOF
+          # Godot 4.3 czyta ustawienia z editor_settings-4.3.tres
+          cp ~/.config/godot/editor_settings-4.tres ~/.config/godot/editor_settings-4.3.tres
 
       - name: Import project
         run: |
@@ -47,6 +49,9 @@ jobs:
 
       - name: Export APK
         run: |
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$HOME/.android/debug.keystore"
+          export GODOT_ANDROID_KEYSTORE_DEBUG_USER="androiddebugkey"
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD="android"
           godot --headless --verbose --export-debug "Android" build/LamboCoin.apk
 
       - name: Upload APK Artifact
