@@ -5,6 +5,8 @@ extends Node3D
 
 const Logic = preload("res://lane_logic.gd")
 const Models = preload("res://models.gd")
+const Progression = preload("res://progression.gd")
+const GARAGE_SCENE = "res://garage.tscn"
 
 const SPAWN_Z = -150.0
 const DESPAWN_Z = 14.0
@@ -36,6 +38,9 @@ var game_speed = START_SPEED
 var time_alive = 0.0
 var is_game_over = false
 var rng = RandomNumberGenerator.new()
+var save_path = Progression.SAVE_PATH
+var save_data: Dictionary
+var btc_earned = 0
 
 var lambo: Node3D
 var camera: Camera3D
@@ -63,11 +68,13 @@ var flight_label: Label
 var hint_label: Label
 var phase_label: Label
 var game_over_label: Label
+var game_over_panel: Control
 var coin_sound: AudioStreamPlayer
 
 
 func _ready():
 	rng.randomize()
+	save_data = Progression.load_save(save_path)
 	setup_environment()
 	setup_road()
 	setup_city()
@@ -162,7 +169,7 @@ func setup_lambo():
 	lambo = Node3D.new()
 	lambo.name = "Lambo"
 	lambo.set_script(load("res://Lambo.gd"))
-	var huracan = Models.huracan()
+	var huracan = Models.huracan(Progression.car_color(save_data))
 	# Zielone podświetlenie podwozia
 	huracan.add_child(Models.instance(Models.box(Vector3(1.6, 0.02, 3.4)), Models.material(Color(0.2, 1.0, 0.3), 0.0, 0.5, 2.0), Vector3(0, 0.06, 0)))
 	lambo.add_child(huracan)
@@ -171,6 +178,8 @@ func setup_lambo():
 	tesla.visible = false
 	lambo.add_child(tesla)
 	add_child(lambo)
+	lambo.lane_speed_mult = Progression.lane_speed_multiplier(save_data)
+	lambo.flight_duration = Progression.flight_duration(save_data, Logic.FLIGHT_DURATION)
 	car_light = OmniLight3D.new()
 	car_light.position = Vector3(0, 3.5, 2.5)
 	car_light.omni_range = 9.0
@@ -281,13 +290,39 @@ func setup_ui():
 	hint_label.text = "Przesuń w bok = zmiana pasa\nW górę = skok\nZbierz niebieską Teslę, by latać!"
 	hud.add_child(hint_label)
 
+	# Ekran po wypadku: przyciemnienie, wynik + przyciski
+	var dim = ColorRect.new()
+	dim.name = "Dim"
+	dim.color = Color(0, 0, 0, 0.55)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dim.visible = false
+	hud.add_child(dim)
+	game_over_panel = VBoxContainer.new()
+	game_over_panel.set_anchors_preset(Control.PRESET_CENTER)
+	game_over_panel.offset_left = -300
+	game_over_panel.offset_right = 300
+	game_over_panel.offset_top = -330
+	game_over_panel.offset_bottom = 330
+	game_over_panel.add_theme_constant_override("separation", 24)
+	game_over_panel.visible = false
+	hud.add_child(game_over_panel)
+
 	game_over_label = make_label(42)
-	game_over_label.set_anchors_preset(Control.PRESET_FULL_RECT)
 	game_over_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	game_over_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	game_over_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	game_over_label.custom_minimum_size.x = 600
 	game_over_label.visible = false
-	hud.add_child(game_over_label)
+	game_over_panel.add_child(game_over_label)
+
+	var again = make_button("JESZCZE RAZ", Color(0.1, 0.75, 0.25))
+	again.name = "AgainButton"
+	again.pressed.connect(restart)
+	game_over_panel.add_child(again)
+	var garage = make_button("GARAŻ", Color(0.95, 0.55, 0.05))
+	garage.name = "GarageButton"
+	garage.pressed.connect(go_to_garage)
+	game_over_panel.add_child(garage)
 
 
 # ---------- Dzień / noc ----------
@@ -480,15 +515,17 @@ func row_gap() -> float:
 
 
 func _unhandled_input(event):
-	if not is_game_over:
-		return
-	if Time.get_ticks_msec() / 1000.0 - _game_over_time < 0.7:
-		return # chwila przerwy, żeby nie zrestartować przypadkiem
-	var restart = event.is_action_pressed("ui_accept") \
-		or (event is InputEventScreenTouch and event.pressed) \
-		or (event is InputEventMouseButton and event.pressed)
-	if restart:
-		get_tree().reload_current_scene()
+	# Klawiatura: Enter = jeszcze raz (na telefonie są przyciski)
+	if is_game_over and Time.get_ticks_msec() / 1000.0 - _game_over_time > 0.7 and event.is_action_pressed("ui_accept"):
+		restart()
+
+
+func restart():
+	get_tree().reload_current_scene()
+
+
+func go_to_garage():
+	get_tree().change_scene_to_file(GARAGE_SCENE)
 
 
 # ---------- Spawnowanie ----------
@@ -640,8 +677,16 @@ func crash():
 	_game_over_time = Time.get_ticks_msec() / 1000.0
 	_shake = 0.5
 	lambo.controls_enabled = false
-	game_over_label.text = "REKT!\nWypadek na autostradzie!\n\nWynik: %d\nWyprzedzone auta: %d\n\nDotknij, aby zagrać ponownie" % [score, overtaken]
+	var was_best = score > save_data["best_score"]
+	btc_earned = Progression.finish_run(save_data, coins_collected, score)
+	Progression.write_save(save_data, save_path)
+	game_over_label.text = "REKT!\nWypadek na autostradzie!\n\nWynik: %d%s\nWyprzedzone auta: %d\n+%d BTC  (razem ₿ %d)" % [
+		score, "  NOWY REKORD!" if was_best and score > 0 else "", overtaken, btc_earned, save_data["btc"]]
 	game_over_label.visible = true
+	game_over_panel.visible = true
+	game_over_panel.get_parent().get_node("Dim").visible = true
+	hint_label.visible = false
+	phase_label.visible = false
 
 
 func update_stats():
@@ -658,3 +703,16 @@ func make_label(font_size: int) -> Label:
 	label.add_theme_color_override("font_outline_color", Color.BLACK)
 	label.add_theme_constant_override("outline_size", 8)
 	return label
+
+
+func make_button(text: String, color: Color) -> Button:
+	var b = Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(0, 110)
+	b.add_theme_font_size_override("font_size", 44)
+	for state in ["normal", "hover", "pressed", "focus"]:
+		var st = StyleBoxFlat.new()
+		st.bg_color = color.darkened(0.25) if state == "pressed" else color
+		st.set_corner_radius_all(22)
+		b.add_theme_stylebox_override(state, st)
+	return b

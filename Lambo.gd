@@ -19,6 +19,8 @@ var lane = 1
 var vertical_velocity = 0.0
 var fast_falling = false
 var controls_enabled = true
+var lane_speed_mult = 1.0 # ulepszenie "Skrzynia biegów"
+var flight_duration = Logic.FLIGHT_DURATION # ulepszenie "Turbo Tesli"
 var flight_time_left = 0.0
 var landing_grace_left = 0.0
 var _landing = false
@@ -47,7 +49,7 @@ func is_invulnerable() -> bool:
 
 
 func start_flying(duration: float = -1.0):
-	flight_time_left = duration if duration > 0.0 else Logic.FLIGHT_DURATION
+	flight_time_left = duration if duration > 0.0 else flight_duration
 	_landing = false
 	vertical_velocity = 0.0
 	fast_falling = false
@@ -120,7 +122,7 @@ func _apply_swipe(delta: Vector2, min_distance: float) -> bool:
 func _physics_process(delta):
 	# Płynny ruch między pasami + lekki przechył w stronę skrętu
 	var target_x = Logic.lane_x(lane)
-	position.x = move_toward(position.x, target_x, LANE_CHANGE_SPEED * delta)
+	position.x = move_toward(position.x, target_x, LANE_CHANGE_SPEED * lane_speed_mult * delta)
 	rotation.z = lerp(rotation.z, clampf((position.x - target_x) * 0.12, -0.25, 0.25), 10.0 * delta)
 
 	if landing_grace_left > 0.0:
