@@ -17,6 +17,8 @@ const DASH_SPACING = 8.0
 const BUILDING_SPACING = 12.0
 const LAMP_SPACING = 24.0
 const NIGHT_CAR_LATERAL_SPEED = 7.0
+const CAMERA_POS = Vector3(0, 3.6, 6.2)
+const CAMERA_TARGET = Vector3(0, 0.9, -12.0)
 
 const DAY_CAR_COLORS = [
 	Color(0.8, 0.08, 0.1), Color(0.1, 0.3, 0.85), Color(0.95, 0.95, 0.97),
@@ -231,10 +233,12 @@ func make_smoke(amount: int, lifetime: float, size: float) -> CPUParticles3D:
 
 func setup_camera():
 	camera = Camera3D.new()
-	camera.fov = 65
+	# Gra w pionie: trzymamy stałą szerokość kadru, żeby trzy pasy zawsze się mieściły
+	camera.keep_aspect = Camera3D.KEEP_WIDTH
+	camera.fov = 70
 	camera.far = 300
 	add_child(camera)
-	camera.look_at_from_position(Vector3(0, 3.8, 7.5), Vector3(0, 0.8, -10))
+	camera.look_at_from_position(CAMERA_POS, CAMERA_TARGET)
 
 
 func setup_ui():
@@ -258,32 +262,30 @@ func setup_ui():
 
 	flight_label = make_label(36)
 	flight_label.add_theme_color_override("font_color", Color(0.5, 0.95, 1.0))
-	flight_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	flight_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	flight_label.offset_left = -560
-	flight_label.offset_right = -30
-	flight_label.offset_top = 20
+	flight_label.position = Vector2(30, 118)
 	flight_label.visible = false
 	hud.add_child(flight_label)
 
 	phase_label = make_label(40)
 	phase_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	phase_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	phase_label.offset_top = 130
+	phase_label.offset_top = 200
 	phase_label.modulate.a = 0.0
+	phase_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hud.add_child(phase_label)
 
 	hint_label = make_label(30)
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	hint_label.offset_top = 190
-	hint_label.text = "Przesuń w bok = zmiana pasa, w górę = skok.\nZbierz niebieską Teslę, by latać!"
+	hint_label.offset_top = 260
+	hint_label.text = "Przesuń w bok = zmiana pasa\nW górę = skok\nZbierz niebieską Teslę, by latać!"
 	hud.add_child(hint_label)
 
 	game_over_label = make_label(42)
 	game_over_label.set_anchors_preset(Control.PRESET_FULL_RECT)
 	game_over_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	game_over_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	game_over_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	game_over_label.visible = false
 	hud.add_child(game_over_label)
 
@@ -332,7 +334,7 @@ func _physics_process(delta):
 	# Kamera unosi się razem z latającą Teslą (ale nie przy zwykłych skokach)
 	var lift_target = lambo.position.y if lambo.is_flying() else 0.0
 	_camera_lift = lerpf(_camera_lift, lift_target, minf(1.0, 4.0 * delta))
-	camera.look_at_from_position(Vector3(0, 3.8 + _camera_lift, 7.5), Vector3(0, 0.8 + _camera_lift * 0.9, -10))
+	camera.look_at_from_position(CAMERA_POS + Vector3(0, _camera_lift, 0), CAMERA_TARGET + Vector3(0, _camera_lift * 0.9, 0))
 
 	if is_game_over:
 		return
@@ -638,7 +640,7 @@ func crash():
 	_game_over_time = Time.get_ticks_msec() / 1000.0
 	_shake = 0.5
 	lambo.controls_enabled = false
-	game_over_label.text = "REKT! Wypadek na autostradzie!\nWynik: %d   Wyprzedzone auta: %d\nDotknij, aby zagrać ponownie" % [score, overtaken]
+	game_over_label.text = "REKT!\nWypadek na autostradzie!\n\nWynik: %d\nWyprzedzone auta: %d\n\nDotknij, aby zagrać ponownie" % [score, overtaken]
 	game_over_label.visible = true
 
 
