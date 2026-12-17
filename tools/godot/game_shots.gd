@@ -1,4 +1,5 @@
 extends SceneTree
+const Logic = preload("res://lane_logic.gd")
 # Zrzuty z gry (pion, jak na telefonie):
 #   xvfb-run -a godot --rendering-driver opengl3 --resolution 720x1280 -s res://tools/godot/game_shots.gd -- /tmp/out
 # day.png po kilku sekundach jazdy, jump.png w skoku, night.png w nocy, flying.png w locie Teslą.
@@ -43,6 +44,17 @@ func _initialize():
 	main.lambo.start_flying(6.0)
 	await _frames(120)
 	_shot(out_dir, "flying")
+	await _frames(400)
+	main.lambo.landing_grace_left = 1.0e9 # lądowanie Tesli skraca nietykalność
+	# Etapy: hiperprzestrzeń i kolejne miasta
+	for n in range(1, 4):
+		main.time_alive = Logic.CYCLE_LENGTH * n + 0.5
+		await _frames(150)
+		if n == 1:
+			_shot(out_dir, "space")
+		main.space_left = 0.01
+		await _frames(420)
+		_shot(out_dir, "town_%d" % n)
 	quit()
 
 

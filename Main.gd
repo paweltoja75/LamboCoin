@@ -7,6 +7,7 @@ const Logic = preload("res://lane_logic.gd")
 const Models = preload("res://models.gd")
 const Progression = preload("res://progression.gd")
 const CarModels = preload("res://car_models.gd")
+const Towns = preload("res://towns.gd")
 const GARAGE_SCENE = "res://garage.tscn"
 
 const SPAWN_Z = -150.0
@@ -30,9 +31,6 @@ const DAY_CAR_COLORS = [
 	Color(0.12, 0.12, 0.14), Color(0.6, 0.62, 0.66), Color(0.95, 0.65, 0.1), Color(0.1, 0.55, 0.6),
 ]
 const NIGHT_CAR_COLORS = [Color(1.0, 0.1, 0.6), Color(0.2, 0.9, 1.0), Color(0.6, 0.2, 1.0), Color(1.0, 0.85, 0.1)]
-const BUILDING_WALLS = [Color(0.55, 0.6, 0.68), Color(0.35, 0.4, 0.5), Color(0.62, 0.55, 0.48), Color(0.25, 0.28, 0.34), Color(0.45, 0.5, 0.55)]
-const NEONS = [Color(1.0, 0.1, 0.6), Color(0.1, 0.9, 1.0), Color(1.0, 0.8, 0.0), Color(0.5, 1.0, 0.2), Color(0.6, 0.3, 1.0)]
-const BILLBOARDS = ["₿ HODL", "LAMBO SOON", "TO THE MOON", "WAGMI", "BUY THE DIP"]
 
 var score = 0
 var coins_collected = 0
@@ -86,6 +84,17 @@ const POLICE_COLOR = Color(0.85, 0.87, 0.9) # srebrno-biały radiowóz z niebies
 const COIN_ROW_CHANCE = 0.5 # monety są rzadsze - mają wagę
 const BIG_COIN_CHANCE = 0.12 # złota sztabka = 5 BTC
 const SHOULDER = 2.2 # pas awaryjny
+# Etapy biegu: miasta i hiperprzestrzeń między nimi
+var town_index = 0
+var space_left = 0.0
+var space_mix = 0.0 # 0 = zwykła droga, 1 = pełny kosmos (płynne przejście)
+var _space_lane = 1
+var _space_rows = 0
+var stars: CPUParticles3D
+var space_rails = []
+var hill_mat: StandardMaterial3D
+const SPACE_TIME = 12.0
+const SPACE_FLOW = 2.3
 
 var env: Environment
 var sky_mat: ProceduralSkyMaterial
@@ -174,7 +183,9 @@ func setup_environment():
 	add_child(siren)
 
 	# Odległe wzgórza na horyzoncie (za mgłą)
-	var hill_mat = Models.material(Color(0.2, 0.3, 0.27), 0.0, 1.0)
+	hill_mat = StandardMaterial3D.new()
+	hill_mat.albedo_color = Color(0.2, 0.3, 0.27)
+	hill_mat.roughness = 1.0
 	var hill_mesh = SphereMesh.new()
 	hill_mesh.radial_segments = 16
 	hill_mesh.rings = 8
@@ -290,34 +301,44 @@ func setup_road():
 			scenery.append({"node": post, "spacing": 4.0})
 		z0 -= 4.0
 	# Drzewa między autostradą a miastem
-	var crown = CylinderMesh.new()
-	crown.top_radius = 0.0
-	crown.bottom_radius = 1.4
-	crown.height = 4.2
-	crown.radial_segments = 8
-	var crown2 = SphereMesh.new()
-	crown2.radius = 1.6
-	crown2.height = 3.0
-	crown2.radial_segments = 8
-	crown2.rings = 4
-	var leaf = Models.material(Color(0.14, 0.32, 0.14), 0.0, 0.9)
-	var leaf2 = Models.material(Color(0.24, 0.42, 0.16), 0.0, 0.9)
-	var trunk = Models.material(Color(0.3, 0.2, 0.12), 0.0, 0.9)
 	z0 = DESPAWN_Z
 	while z0 > SPAWN_Z - 9.0:
 		for side in [-1, 1]:
-			var tree = Node3D.new()
-			tree.position = Vector3(side * rng.randf_range(paved * 0.5 + 2.5, paved * 0.5 + 6.0), 0, z0 + rng.randf_range(-2, 2))
-			var sc = rng.randf_range(0.8, 1.3)
-			tree.scale = Vector3(sc, sc, sc)
-			tree.add_child(Models.instance(Models.cylinder(0.16, 1.6, 6), trunk, Vector3(0, 0.8, 0)))
-			if rng.randf() < 0.5:
-				tree.add_child(Models.instance(crown, leaf, Vector3(0, 3.4, 0)))
-			else:
-				tree.add_child(Models.instance(crown2, leaf2, Vector3(0, 2.9, 0)))
+			var tree = make_tree(side, z0)
 			add_child(tree)
-			scenery.append({"node": tree, "spacing": 9.0})
+			scenery.append({"node": tree, "spacing": 9.0, "kind": "tree", "town": town_index, "side": side})
 		z0 -= 9.0
+
+	# Neonowe szyny widoczne tylko w hiperprzestrzeni
+	var neon = Models.material(Color(0.2, 0.9, 1.0), 0.0, 0.3, 4.0)
+	for i in range(Logic.LANE_COUNT + 1):
+		var x = Logic.lane_x(0) - Logic.LANE_WIDTH * 0.5 + i * Logic.LANE_WIDTH
+		var r = Models.instance(Models.box(Vector3(0.12, 0.06, 260)), neon, Vector3(x, 0.04, -110))
+		r.visible = false
+		add_child(r)
+		space_rails.append(r)
+	# Gwiazdy lecące na kamerę
+	stars = CPUParticles3D.new()
+	stars.amount = 220
+	stars.lifetime = 1.6
+	stars.emitting = false
+	stars.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	stars.emission_box_extents = Vector3(60, 30, 5)
+	stars.position = Vector3(0, 18, -160)
+	stars.direction = Vector3(0, 0, 1)
+	stars.spread = 0.0
+	stars.gravity = Vector3.ZERO
+	stars.initial_velocity_min = 110.0
+	stars.initial_velocity_max = 160.0
+	var star_mesh = BoxMesh.new()
+	star_mesh.size = Vector3(0.12, 0.12, 5.0)
+	var star_mat = StandardMaterial3D.new()
+	star_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	star_mat.albedo_color = Color(0.8, 0.9, 1.0)
+	star_mesh.material = star_mat
+	stars.mesh = star_mesh
+	add_child(stars)
+
 
 	# Przerywane linie między pasami
 	var dash_mesh = Models.box(Vector3(0.16, 0.02, 3.0))
@@ -337,20 +358,72 @@ func setup_road():
 			var lamp = Models.street_lamp(side)
 			lamp.position = Vector3(side * (road_width * 0.5 + SHOULDER + 0.9), 0, z)
 			add_child(lamp)
-			scenery.append({"node": lamp, "spacing": LAMP_SPACING})
+			scenery.append({"node": lamp, "spacing": LAMP_SPACING, "kind": "deco"})
 			lamp_material = lamp.get_node("Head").material_override
 		z -= LAMP_SPACING
+
+
+func town() -> Dictionary:
+	return Towns.TOWNS[town_index]
+
+
+# Drzewo w stylu miasta: iglaste/liściaste, palma, sakura, okrągłe
+func make_tree(side: int, z: float) -> Node3D:
+	var paved = Logic.LANE_WIDTH * Logic.LANE_COUNT + 1.2 + SHOULDER * 2.0
+	var tree = Node3D.new()
+	tree.position = Vector3(side * rng.randf_range(paved * 0.5 + 2.5, paved * 0.5 + 6.0), 0, z + rng.randf_range(-2, 2))
+	var sc = rng.randf_range(0.8, 1.3)
+	tree.scale = Vector3(sc, sc, sc)
+	var kind = town()["trees"]
+	if kind == "mixed":
+		kind = "pine" if rng.randf() < 0.5 else "round"
+	var trunk = Models.material(Color(0.3, 0.2, 12.0 / 100.0), 0.0, 0.9)
+	match kind:
+		"palm":
+			tree.add_child(Models.instance(Models.cylinder(0.14, 5.0, 6), Models.material(Color(0.5, 0.38, 0.22), 0.0, 0.9), Vector3(0, 2.5, 0)))
+			var leaf = Models.material(Color(0.2, 0.5, 0.15), 0.0, 0.8)
+			for k in range(6):
+				var frond = Models.instance(Models.box(Vector3(0.35, 0.06, 2.4)), leaf, Vector3(0, 5.0, 0))
+				frond.rotation = Vector3(-0.5, k * TAU / 6.0, 0)
+				frond.position += Vector3(sin(k * TAU / 6.0), -0.3, cos(k * TAU / 6.0)) * 0.9
+				tree.add_child(frond)
+		"pine":
+			var crown = CylinderMesh.new()
+			crown.top_radius = 0.0
+			crown.bottom_radius = 1.4
+			crown.height = 4.2
+			crown.radial_segments = 8
+			tree.add_child(Models.instance(Models.cylinder(0.16, 1.6, 6), trunk, Vector3(0, 0.8, 0)))
+			tree.add_child(Models.instance(crown, Models.material(Color(0.14, 0.32, 0.14), 0.0, 0.9), Vector3(0, 3.4, 0)))
+		_:
+			var ball = SphereMesh.new()
+			ball.radius = 1.6
+			ball.height = 3.0
+			ball.radial_segments = 8
+			ball.rings = 4
+			var c = Color(1.0, 0.65, 0.8) if kind == "sakura" else Color(0.24, 0.42, 0.16)
+			tree.add_child(Models.instance(Models.cylinder(0.16, 1.6, 6), trunk, Vector3(0, 0.8, 0)))
+			tree.add_child(Models.instance(ball, Models.material(c, 0.0, 0.9), Vector3(0, 2.9, 0)))
+	return tree
+
+
+func make_building(side: int, z: float) -> Node3D:
+	var t = town()
+	var signs = t["signs"]
+	var text = signs[rng.randi_range(0, signs.size() - 1)] if rng.randf() < 0.3 else ""
+	var neons = t["neons"]
+	var b = Models.building(rng, t["walls"], neons[rng.randi_range(0, neons.size() - 1)], text, t["height"].x, t["height"].y)
+	b.position = Vector3(side * rng.randf_range(17.0, 21.0), 0, z + rng.randf_range(-1.5, 1.5))
+	return b
 
 
 func setup_city():
 	var z = DESPAWN_Z
 	while z > SPAWN_Z - BUILDING_SPACING:
 		for side in [-1, 1]:
-			var text = BILLBOARDS[rng.randi_range(0, BILLBOARDS.size() - 1)] if rng.randf() < 0.3 else ""
-			var b = Models.building(rng, BUILDING_WALLS, NEONS[rng.randi_range(0, NEONS.size() - 1)], text)
-			b.position = Vector3(side * rng.randf_range(17.0, 21.0), 0, z + rng.randf_range(-1.5, 1.5))
+			var b = make_building(side, z)
 			add_child(b)
-			scenery.append({"node": b, "spacing": BUILDING_SPACING})
+			scenery.append({"node": b, "spacing": BUILDING_SPACING, "kind": "building", "town": town_index, "side": side})
 		z -= BUILDING_SPACING
 
 
@@ -561,6 +634,23 @@ func apply_daylight(d: float):
 	asphalt_mat.albedo_color = Color(0.25, 0.26, 0.28).lerp(Color(0.22, 0.22, 0.26), d)
 	if lamp_material:
 		lamp_material.emission_energy_multiplier = lerpf(0.2, 5.0, d)
+	# Kolory miasta: horyzont, trawa, wzgórza
+	var t = town()
+	sky_mat.sky_horizon_color = t["horizon"].lerp(Color(0.1, 0.06, 0.2), d).lerp(Color(1.0, 0.5, 0.25), dusk * 0.6)
+	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
+	grass_mat.albedo_color = t["ground"].lerp(t["ground"] * 0.4, d)
+	hill_mat.albedo_color = t["hills"].lerp(Color(0.04, 0.04, 0.07), d)
+	if space_mix > 0.0:
+		# Kosmos: czarne niebo, ciemna droga, bez słońca
+		var m = space_mix
+		sky_mat.sky_top_color = sky_mat.sky_top_color.lerp(Color(0.0, 0.0, 0.02), m)
+		sky_mat.sky_horizon_color = sky_mat.sky_horizon_color.lerp(Color(0.12, 0.02, 0.25), m)
+		sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
+		sky_mat.ground_bottom_color = sky_mat.ground_bottom_color.lerp(Color(0, 0, 0.02), m)
+		sun.light_energy = lerpf(sun.light_energy, 0.35, m)
+		env.fog_light_color = env.fog_light_color.lerp(Color(0.05, 0.0, 0.12), m)
+		asphalt_mat.albedo_color = asphalt_mat.albedo_color.lerp(Color(0.05, 0.05, 0.12), m)
+		grass_mat.albedo_color = grass_mat.albedo_color.lerp(Color(0.0, 0.0, 0.03), m)
 
 
 func show_phase_message(text: String, color: Color):
@@ -596,7 +686,12 @@ func _physics_process(delta):
 	game_speed = minf(MAX_SPEED, game_speed + ACCELERATION * delta)
 	var step = game_speed * delta
 	var flow = ROAD_FLOW
-	if lambo.nitro_left > 0.0:
+	update_stage(delta)
+	if space_left > 0.0:
+		flow = SPACE_FLOW
+		step *= 1.0 + (SPACE_FLOW - ROAD_FLOW)
+		camera.boost = 1.0
+	elif lambo.nitro_left > 0.0:
 		# Nitro: wszystko płynie szybciej, auta przed nami zbliżają się szybciej
 		flow = Logic.NITRO_FLOW
 		step *= 1.0 + (Logic.NITRO_FLOW - ROAD_FLOW)
@@ -604,7 +699,7 @@ func _physics_process(delta):
 	var road_step = step * flow
 	lambo.ground_speed = game_speed * flow
 	camera.speed_ratio = (game_speed - START_SPEED) / (MAX_SPEED - START_SPEED)
-	effects.set_speed(1.0 if lambo.nitro_left > 0.0 else camera.speed_ratio)
+	effects.set_speed(1.0 if lambo.nitro_left > 0.0 or space_left > 0.0 else camera.speed_ratio)
 	asphalt_mat.uv1_offset.y = fmod(asphalt_mat.uv1_offset.y - road_step / 5.0, 1.0)
 	grass_mat.uv1_offset.y = fmod(grass_mat.uv1_offset.y - road_step / 6.0, 1.0)
 	# Punkty za dystans: 1 pkt co 10 m
@@ -625,6 +720,14 @@ func _physics_process(delta):
 			# Zawijamy na koniec kolumny, zachowując równe odstępy
 			var span = ceilf((DESPAWN_Z - SPAWN_Z) / item["spacing"] + 1.0) * item["spacing"]
 			node.position.z -= span
+			if item.has("town") and item["town"] != town_index:
+				# Nowe miasto: budynki i drzewa podmieniają się daleko na horyzoncie
+				var fresh = make_building(item["side"], node.position.z) if item["kind"] == "building" else make_tree(item["side"], node.position.z)
+				fresh.visible = node.visible
+				node.queue_free()
+				add_child(fresh)
+				item["node"] = fresh
+				item["town"] = town_index
 
 	update_traffic(delta, step)
 	if is_game_over:
@@ -751,7 +854,7 @@ func update_police(delta: float, step: float, road_step: float):
 		if speed_camera.position.z > DESPAWN_Z:
 			speed_camera.queue_free()
 			speed_camera = null
-	elif not chasing and police.is_empty() and time_alive >= _next_chase and not lambo.is_flying():
+	elif not chasing and police.is_empty() and time_alive >= _next_chase and not lambo.is_flying() and space_left <= 0.0:
 		spawn_speed_camera()
 
 	if police.is_empty():
@@ -867,7 +970,7 @@ func spawn_speed_camera():
 func start_chase():
 	chasing = true
 	chase_time_left = Logic.POLICE_CHASE_TIME
-	show_phase_message("FOTORADAR! %d km/h\nPOLICJA RUSZA W POŚCIG!" % roundi(game_speed * 3.6 * 2.0), Color(0.55, 0.8, 1.0))
+	show_phase_message("FOTORADAR! %d km/h\nPOLICJA RUSZA W POŚCIG!" % roundi(game_speed * 3.6 * 2.0), Color(0.75, 0.9, 1.0))
 	effects.vibrate(80)
 	if siren.stream:
 		siren.play()
@@ -1080,6 +1183,9 @@ func spawn_row(z: float):
 	if not Logic.ground_rows_allowed(lambo.flight_time_left, game_speed, absf(SPAWN_Z)):
 		return
 
+	if space_left > 0.0:
+		spawn_space_row(z)
+		return
 	var night = Logic.is_night(time_alive)
 	if _jam_rows_left > 0 or (not night and _rows_spawned > 10 and not chasing and rng.randf() < Logic.JAM_CHANCE):
 		spawn_jam_row(z)
@@ -1112,6 +1218,64 @@ func spawn_row(z: float):
 			for i in range(4):
 				# Rzadko: złota sztabka na końcu linii monet
 				spawn_coin(lane, z + 4.0 + i * 3.0, 0.7, 5 if big and i == 0 else 1)
+
+
+# Hiperprzestrzeń: jeden wolny pas (z monetami), na dwóch pozostałych neonowe auta.
+# Wolny pas co kilka rzędów przesuwa się o jeden.
+func spawn_space_row(z: float):
+	_space_rows += 1
+	if _space_rows % 4 == 0:
+		_space_lane = Logic.clamp_lane(_space_lane + (1 if rng.randf() < 0.5 else -1))
+	for lane in range(Logic.LANE_COUNT):
+		if lane != _space_lane:
+			spawn_obstacle("car", lane, z, "sport")["mult"] = 1.0
+	for i in range(3):
+		spawn_coin(_space_lane, z + 3.0 + i * 3.0, 0.7)
+
+
+# Etapy: co pełny cykl dzień/noc przelot przez kosmos do następnego miasta
+func update_stage(delta: float):
+	var idx = Towns.index_at(time_alive, Logic.CYCLE_LENGTH)
+	if idx != town_index and space_left <= 0.0:
+		start_space(idx)
+	if space_left > 0.0:
+		space_left -= delta
+		if space_left <= 0.0:
+			end_space()
+	space_mix = move_toward(space_mix, 1.0 if space_left > 0.0 else 0.0, delta * 0.8)
+
+
+func start_space(next_town: int):
+	space_left = SPACE_TIME
+	_space_lane = lambo.lane
+	_space_rows = 0
+	_jam_rows_left = 0
+	_distance_since_row = -30.0
+	if chasing:
+		end_chase(true)
+	town_index = next_town # nowe budynki pojawią się, gdy stare znikną za horyzontem
+	show_phase_message("HIPERPRZESTRZEŃ!\nJedź wolnym pasem", Color(0.5, 0.9, 1.0))
+	play_sfx("nitro", -2.0, 0.7)
+	stars.emitting = true
+	for r in space_rails:
+		r.visible = true
+	set_city_visible(false)
+
+
+func end_space():
+	space_left = 0.0
+	stars.emitting = false
+	for r in space_rails:
+		r.visible = false
+	set_city_visible(true)
+	_distance_since_row = -30.0
+	show_phase_message("WITAJ: %s" % town()["name"], Color(1.0, 0.9, 0.4))
+
+
+func set_city_visible(on: bool):
+	for item in scenery:
+		if item.has("kind"):
+			item["node"].visible = on
 
 
 # Korek: dwa pasy stoją w kolumnie aut z awaryjnymi i STOP, trzeci wolny (z monetami)

@@ -5,6 +5,7 @@ extends SceneTree
 # Kod wyjścia 0 = wszystko przeszło.
 
 const Logic = preload("res://lane_logic.gd")
+const Towns = preload("res://towns.gd")
 const Progression = preload("res://progression.gd")
 const TEST_SAVE = "user://test_save.cfg"
 
@@ -601,6 +602,40 @@ func test_powerups_and_police(main):
 	for i in range(240):
 		await physics_frame
 	check(main.police.is_empty(), "radiowóz odjeżdża po ucieczce")
-	lambo.landing_grace_left = 0.0
 	main._next_chase = 1e9
+	clear_road(main)
+
+	# Etapy: po pełnym cyklu dnia i nocy hiperprzestrzeń, potem nowe miasto
+	check(Towns.index_at(0.0, Logic.CYCLE_LENGTH) == 0 and Towns.index_at(Logic.CYCLE_LENGTH + 1.0, Logic.CYCLE_LENGTH) == 1 and Towns.TOWNS.size() >= 4, "4 miasta, co cykl dnia i nocy kolejne")
+	var saved_time = main.time_alive
+	main.time_alive = Logic.CYCLE_LENGTH + 0.5
+	for i in range(3):
+		await physics_frame
+	check(main.space_left > 0.0 and main.stars.emitting and main.town_index == 1, "po cyklu: etap HIPERPRZESTRZEŃ i zmiana miasta")
+	var hidden = true
+	for item in main.scenery:
+		if item.has("kind") and item["node"].visible:
+			hidden = false
+	check(hidden, "w kosmosie miasto znika")
+	clear_road(main)
+	main.spawn_space_row(-140.0)
+	var space_lanes = {}
+	for o in main.obstacles:
+		space_lanes[o["lane"]] = true
+	check(main.obstacles.size() == 2 and not space_lanes.has(main._space_lane) and main.coins.size() == 3, "w kosmosie jeden wolny pas z monetami")
+	clear_road(main)
+	main.space_left = 0.01
+	for i in range(3):
+		await physics_frame
+	check(main.space_left <= 0.0 and main.phase_label.text.contains(Towns.TOWNS[1]["name"]), "po kosmosie: witaj w nowym mieście")
+	var replaced = false
+	for i in range(240):
+		await physics_frame
+	for item in main.scenery:
+		if item.has("town") and item["town"] == 1:
+			replaced = true
+	check(replaced, "budynki i drzewa zmieniają się na styl nowego miasta")
+	main.time_alive = saved_time
+	main.town_index = 0
+	lambo.landing_grace_left = 0.0
 	clear_road(main)
