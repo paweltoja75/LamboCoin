@@ -5,6 +5,8 @@ extends SceneTree
 # Kod wyjścia 0 = wszystko przeszło.
 
 const Logic = preload("res://lane_logic.gd")
+const Progression = preload("res://progression.gd")
+const TEST_SAVE = "user://test_save.cfg"
 
 var failures = 0
 var passed = 0
@@ -26,7 +28,12 @@ func _initialize():
 	test_coin_collisions()
 	test_swipes()
 	test_flight_logic()
+	test_day_night_logic()
+	test_progression()
+	test_car_models()
+	await test_garage_scene()
 	await test_game_scene()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_SAVE))
 	print("%d passed, %d failed" % [passed, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -114,6 +121,77 @@ func test_flight_logic():
 	check(Logic.FLY_HEIGHT > Logic.CAR_SIZE.y + 1.0, "Tesla leci nad autami")
 
 
+func test_day_night_logic():
+	check(Logic.darkness(0.0) == 0.0 and Logic.darkness(Logic.DAY_LENGTH - 1.0) == 0.0, "gra zaczyna się w dzień")
+	var mid_night = Logic.DAY_LENGTH + Logic.DUSK_LENGTH + Logic.NIGHT_LENGTH * 0.5
+	check(Logic.darkness(mid_night) == 1.0 and Logic.is_night(mid_night), "potem przychodzi noc")
+	var dusk = Logic.darkness(Logic.DAY_LENGTH + Logic.DUSK_LENGTH * 0.5)
+	check(dusk > 0.0 and dusk < 1.0, "zmierzch jest płynny")
+	check(Logic.darkness(Logic.CYCLE_LENGTH + 1.0) == 0.0, "po nocy wraca dzień")
+	check(Logic.row_gap(30.0, false) < Logic.row_gap(30.0, true), "w dzień ruch jest gęstszy niż w nocy")
+	check(Logic.max_blocked(50.0, false) == 2 and Logic.max_blocked(50.0, true) == 1, "w nocy mniej aut naraz")
+	check(Logic.NIGHT_SPEED_MULT > 1.0, "nocne auta jadą szybciej")
+	# Zmiana pasa nocnego auta
+	check(Logic.lane_change_is_safe(1, -80.0, []), "pusty pas: można zjechać")
+	check(not Logic.lane_change_is_safe(3, -80.0, []), "nie można zjechać poza drogę")
+	check(not Logic.lane_change_is_safe(1, -80.0, [{"lane": 1, "z": -75.0}]), "nie wjeżdża w inne auto")
+	check(not Logic.lane_change_is_safe(1, -80.0, [{"lane": 2, "z": -82.0}, {"lane": 0, "z": -78.0}]), "nigdy nie zamyka wszystkich trzech pasów")
+	check(Logic.lane_change_is_safe(1, -80.0, [{"lane": 1, "z": -120.0}]), "auto daleko nie przeszkadza")
+
+
+func test_night_traffic(main):
+	# Nocne auto miga i zjeżdża na wolny pas; nie zamyka wszystkich pasów
+	main.time_alive = Logic.DAY_LENGTH + Logic.DUSK_LENGTH + 5.0
+	main._was_night = true # bez automatycznej przerwy w ruchu podczas testu
+	var obs = main.spawn_obstacle("car", 0, -110.0, "sport")
+	obs["state"] = "idle"
+	check(obs["mult"] > 1.0, "nocne auto jest szybsze")
+	var saw_blink = false
+	for i in range(90):
+		await physics_frame
+		saw_blink = saw_blink or obs["blinkers"][1].visible
+	check(saw_blink, "przed zmianą pasa miga kierunkowskaz")
+	check(obs["lane"] == 1 and is_equal_approx(obs["node"].position.x, Logic.lane_x(1)), "nocne auto zjeżdża na sąsiedni pas")
+	obs["node"].queue_free()
+	main.obstacles.erase(obs)
+
+	var a = main.spawn_obstacle("car", 1, -100.0, "sport")
+	var b = main.spawn_obstacle("car", 2, -100.0, "sport")
+	a["state"] = "idle"
+	for i in range(90):
+		await physics_frame
+	check(a["lane"] != 2, "auto nie wjeżdża na zajęty pas")
+	var lanes = {a["lane"]: true, b["lane"]: true}
+	check(lanes.size() == 2, "dalej jest wolny pas")
+	for o in [a, b]:
+		o["node"].queue_free()
+		main.obstacles.erase(o)
+	main.time_alive = 0.0
+	main._was_night = false
+
+
+func test_instant_swipe(lambo):
+	# Pas zmienia się już w trakcie przesuwania palca, bez puszczania
+	var start_lane = lambo.lane
+	var press = InputEventScreenTouch.new()
+	press.pressed = true
+	press.position = Vector2(640, 400)
+	lambo._unhandled_input(press)
+	var drag = InputEventScreenDrag.new()
+	drag.position = Vector2(560, 405)
+	lambo._unhandled_input(drag)
+	check(lambo.lane == start_lane - 1, "swipe w lewo zmienia pas od razu")
+	drag.position = Vector2(400, 410)
+	lambo._unhandled_input(drag)
+	check(lambo.lane == start_lane - 1, "jeden swipe = jeden pas")
+	var release = InputEventScreenTouch.new()
+	release.pressed = false
+	release.position = Vector2(400, 410)
+	lambo._unhandled_input(release)
+	check(lambo.lane == start_lane - 1, "puszczenie palca nie zmienia pasa drugi raz")
+	lambo.change_lane(start_lane - lambo.lane)
+
+
 func test_flying_tesla(main):
 	var lambo = main.lambo
 	var huracan = lambo.get_node("Huracan")
@@ -160,19 +238,99 @@ func test_flying_tesla(main):
 	check(not lambo.is_invulnerable(), "nietykalność po lądowaniu mija")
 
 
+func test_progression():
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_SAVE))
+	var data = Progression.load_save(TEST_SAVE)
+	check(data["btc"] == 0 and data["color"] == "green", "nowa gra: 0 BTC i zielony Huracan")
+	check(not Progression.buy_upgrade(data, "engine"), "bez BTC nie da się kupić ulepszenia")
+	check(not Progression.choose_color(data, "orange"), "bez BTC nie da się kupić lakieru")
+	check(Progression.finish_run(data, 40, 400) == 40 and data["btc"] == 40, "monety z przejazdu trafiają do portfela")
+	check(data["best_score"] == 400, "rekord się zapisuje")
+	Progression.finish_run(data, 0, 100)
+	check(data["best_score"] == 400, "słabszy wynik nie nadpisuje rekordu")
+	data["btc"] = 1000
+	check(Progression.buy_upgrade(data, "engine") and data["levels"]["engine"] == 1 and data["btc"] == 940, "zakup silnika pobiera BTC i podnosi poziom")
+	check(Progression.coin_multiplier(data) == 1.25, "silnik daje więcej BTC z monety")
+	check(Progression.finish_run(data, 40, 0) == 50, "z lepszym silnikiem przejazd daje więcej BTC")
+	check(Progression.choose_color(data, "orange") and data["color"] == "orange" and data["btc"] == 840, "kupno lakieru")
+	var btc = data["btc"]
+	check(Progression.choose_color(data, "green") and Progression.choose_color(data, "orange") and data["btc"] == btc, "kupiony lakier wybiera się za darmo")
+	data["btc"] = 100000
+	for i in range(10):
+		Progression.buy_upgrade(data, "turbo")
+	check(data["levels"]["turbo"] == Progression.MAX_LEVEL and Progression.upgrade_cost(data, "turbo") == -1, "ulepszenia mają max 5 poziomów")
+	check(Progression.flight_duration(data, 20.0) == 35.0, "turbo wydłuża lot Tesli")
+	Progression.buy_upgrade(data, "gearbox")
+	check(Progression.lane_speed_multiplier(data) > 1.0, "skrzynia przyspiesza zmianę pasa")
+	check(Progression.write_save(data, TEST_SAVE) == OK, "zapis na dysk")
+	var loaded = Progression.load_save(TEST_SAVE)
+	check(loaded["btc"] == data["btc"] and loaded["color"] == "orange" and loaded["levels"]["turbo"] == 5 and loaded["owned_colors"].has("orange"), "po ponownym uruchomieniu wszystko jest zapamiętane")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_SAVE))
+
+
+func test_car_models():
+	# Modele z tools/blender/build_cars.py: każdy ma węzły z szablonu, które gra wykorzystuje
+	var dir = DirAccess.open("res://assets/cars")
+	var count = 0
+	for f in dir.get_files():
+		if not f.ends_with(".glb"):
+			continue
+		count += 1
+		var car = load("res://assets/cars/" + f).instantiate()
+		var ok = true
+		for n in ["Body", "HeadLights", "BrakeLights", "Blinker_L", "Blinker_R", "Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"]:
+			if car.find_child(n, true, false) == null:
+				ok = false
+				print("brak węzła ", n, " w ", f)
+		var body = car.find_child("Body", true, false) as MeshInstance3D
+		ok = ok and body != null and body.mesh.surface_get_material(0).resource_name == "Paint"
+		# Koło obraca się wokół własnej osi: środek węzła koła jest na wysokości promienia
+		var wheel = car.find_child("Wheel_FL", true, false) as Node3D
+		ok = ok and wheel != null and wheel.position.y > 0.25 and wheel.position.y < 0.4
+		check(ok, "model %s ma lakier, światła, kierunkowskazy i 4 koła" % f)
+		car.free()
+	check(count >= 12, "w garażu jest 12 modeli aut (jest %d)" % count)
+
+
+func test_garage_scene():
+	check(ProjectSettings.get_setting("application/run/main_scene") == "res://garage.tscn", "gra startuje w garażu")
+	check(ProjectSettings.get_setting("display/window/handheld/orientation") == 1, "gra jest w pionie")
+	var data = Progression.new_save()
+	data["btc"] = 300
+	Progression.write_save(data, TEST_SAVE)
+	var garage = load("res://garage.tscn").instantiate()
+	garage.save_path = TEST_SAVE
+	root.add_child(garage)
+	await process_frame
+	check(garage.btc_label.text.contains("300"), "garaż pokazuje portfel BTC")
+	check(garage.find_child("DriveButton", true, false) != null and garage.find_child("TuningButton", true, false) != null, "w garażu są przyciski JEDŹ i TUNING")
+	garage.open_shop()
+	await process_frame
+	check(garage.shop.visible and garage.find_child("Buy_engine", true, false) != null, "sklep z tuningiem się otwiera")
+	check(garage.buy_upgrade("engine") and garage.data["btc"] == 240, "kupno w sklepie")
+	check(garage.buy_color("yellow") and garage.car != null, "nowy lakier od razu na aucie")
+	check(Progression.load_save(TEST_SAVE)["color"] == "yellow", "zakupy w garażu są zapisane")
+	garage.close_shop()
+	check(garage.menu.visible and not garage.shop.visible, "powrót ze sklepu")
+	garage.queue_free()
+	await process_frame
+
+
 func test_game_scene():
 	var main = load("res://main.tscn").instantiate()
+	main.save_path = TEST_SAVE
 	root.add_child(main)
 	await process_frame
 	var lambo = main.lambo
 	check(lambo != null and lambo.lane == 1, "Lambo startuje na środkowym pasie")
 
+	test_instant_swipe(lambo)
 	lambo.change_lane(1)
 	lambo.change_lane(1)
 	check(lambo.lane == 2, "zmiana pasa zatrzymuje się na prawym pasie")
-	for i in range(30):
+	for i in range(8):
 		await physics_frame
-	check(is_equal_approx(lambo.position.x, Logic.lane_x(2)), "Lambo dojeżdża do prawego pasa")
+	check(is_equal_approx(lambo.position.x, Logic.lane_x(2)), "zmiana pasa trwa ułamek sekundy")
 
 	lambo.jump()
 	for i in range(5):
@@ -203,6 +361,7 @@ func test_game_scene():
 	check(main.score == 10 and main.coins_collected == 1, "zebranie monety daje 10 punktów")
 
 	await test_flying_tesla(main)
+	await test_night_traffic(main)
 	for obs in main.obstacles:
 		obs["node"].queue_free()
 	main.obstacles.clear()
@@ -220,4 +379,7 @@ func test_game_scene():
 	check(main.is_game_over, "wjechanie w auto kończy grę")
 	check(main.game_over_label.visible, "pokazuje się ekran REKT")
 	check(not lambo.controls_enabled, "po wypadku sterowanie jest wyłączone")
+	check(main.game_over_panel.visible and main.find_child("GarageButton", true, false) != null, "po wypadku: przyciski JESZCZE RAZ i GARAŻ")
+	var saved = Progression.load_save(TEST_SAVE)
+	check(saved["btc"] == 90 + main.btc_earned and main.btc_earned >= 1, "zebrane BTC trafiają do garażu")
 	main.queue_free()

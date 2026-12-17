@@ -59,3 +59,39 @@ jobs:
         with:
           name: LamboCoin-APK
           path: build/LamboCoin.apk
+
+  # Publikuje APK jako GitHub Release, żeby był bezpośredni link do pobrania:
+  #   main:  https://github.com/paweltoja75/LamboCoin/releases/download/latest/LamboCoin.apk
+  #   PR N:  https://github.com/paweltoja75/LamboCoin/releases/download/pr-N/LamboCoin.apk
+  publish-apk:
+    needs: export-android
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: write
+    steps:
+      - name: Download APK
+        uses: actions/download-artifact@v4
+        with:
+          name: LamboCoin-APK
+          path: build
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            TAG="pr-${{ github.event.pull_request.number }}"
+            SHA="${{ github.event.pull_request.head.sha }}"
+            TITLE="Testowa wersja z PR #${{ github.event.pull_request.number }}"
+          else
+            TAG="latest"
+            SHA="${{ github.sha }}"
+            TITLE="Najnowsza wersja (main)"
+          fi
+          # Usuwamy starą wersję pod tym samym tagiem, żeby link zawsze dawał najnowszy APK
+          gh release delete "$TAG" --cleanup-tag --yes || true
+          gh release create "$TAG" build/LamboCoin.apk --prerelease --target "$SHA" \
+            --title "$TITLE" --notes "Build z commita $SHA. Pobierz: LamboCoin.apk"
+          echo "APK: https://github.com/${{ github.repository }}/releases/download/$TAG/LamboCoin.apk" >> "$GITHUB_STEP_SUMMARY"

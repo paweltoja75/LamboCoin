@@ -99,3 +99,64 @@ static func ground_rows_allowed(flight_time_left: float, speed: float, spawn_dis
 # Monety w powietrzu idą wężykiem: pas obok albo ten sam.
 static func next_sky_lane(rng: RandomNumberGenerator, current: int) -> int:
 	return clamp_lane(current + rng.randi_range(-1, 1))
+
+
+# ---------- Dzień i noc ----------
+
+const DAY_LENGTH = 45.0 # sekundy pełnego dnia
+const NIGHT_LENGTH = 35.0
+const DUSK_LENGTH = 6.0 # zmierzch i świt
+const CYCLE_LENGTH = DAY_LENGTH + DUSK_LENGTH + NIGHT_LENGTH + DUSK_LENGTH
+
+const NIGHT_SPEED_MULT = 1.45 # nocne auta pędzą szybciej niż dzienny ruch
+const NIGHT_LANE_CHANGE_CHANCE = 0.55
+const BLINK_TIME = 0.9 # tyle sekund kierunkowskaz miga przed zmianą pasa
+const NIGHT_SAFE_GAP = 85.0 # pusta przerwa przed pierwszym nocnym rzędem
+
+
+# 0 = pełny dzień, 1 = pełna noc, pomiędzy = zmierzch/świt
+static func darkness(time: float) -> float:
+	var t = fmod(time, CYCLE_LENGTH)
+	if t < DAY_LENGTH:
+		return 0.0
+	t -= DAY_LENGTH
+	if t < DUSK_LENGTH:
+		return smoothstep(0.0, 1.0, t / DUSK_LENGTH)
+	t -= DUSK_LENGTH
+	if t < NIGHT_LENGTH:
+		return 1.0
+	t -= NIGHT_LENGTH
+	return 1.0 - smoothstep(0.0, 1.0, t / DUSK_LENGTH)
+
+
+static func is_night(time: float) -> bool:
+	return darkness(time) >= 0.5
+
+
+# Odstęp między rzędami: w dzień gęsty ruch, w nocy luźniej.
+static func row_gap(speed: float, night: bool) -> float:
+	if night:
+		return 30.0 + speed * 0.35
+	return 21.0 + speed * 0.22
+
+
+# Ile pasów może być zajętych w jednym rzędzie.
+static func max_blocked(speed: float, night: bool) -> int:
+	if night:
+		return 1 # mało aut, ale szybkie i zmieniają pasy
+	return max_blocked_for_speed(speed)
+
+
+# Czy nocne auto może teraz zjechać na pas target_lane? Sprawdza, czy na tym pasie
+# nic nie jedzie w pobliżu i czy po zmianie dalej zostaje wolny pas w okolicy.
+# others: [{lane, z}] - pozostałe przeszkody (bez tego auta).
+static func lane_change_is_safe(target_lane: int, z: float, others: Array, window: float = 14.0) -> bool:
+	if target_lane < 0 or target_lane >= LANE_COUNT:
+		return false
+	var used = {target_lane: true}
+	for o in others:
+		if absf(o["z"] - z) < window:
+			if o["lane"] == target_lane:
+				return false
+			used[o["lane"]] = true
+	return used.size() < LANE_COUNT
