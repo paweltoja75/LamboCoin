@@ -1,0 +1,43 @@
+extends SceneTree
+# Zrzuty z gry (pion, jak na telefonie):
+#   xvfb-run -a godot --rendering-driver opengl3 --resolution 720x1280 -s res://tools/godot/game_shots.gd -- /tmp/out
+# day.png po kilku sekundach jazdy, jump.png w skoku, night.png w nocy, flying.png w locie Teslą.
+
+func _initialize():
+	var out_dir = "/tmp/game_shots"
+	var args = OS.get_cmdline_user_args()
+	if args.size() > 0:
+		out_dir = args[0]
+	DirAccess.make_dir_recursive_absolute(out_dir)
+	var main = load("res://main.tscn").instantiate()
+	main.save_path = "user://shots_save.cfg"
+	root.add_child(main)
+	await process_frame
+	main.lambo.landing_grace_left = 1.0e9 # zrzuty: bez wypadków
+	main.lambo.change_lane(-1)
+	await _frames(330)
+	_shot(out_dir, "day")
+	main.lambo.jump()
+	await _frames(14)
+	_shot(out_dir, "jump")
+	main.lambo.change_lane(1)
+	await _frames(4)
+	_shot(out_dir, "lane_change")
+	main.time_alive = 51.5 # zmierzch, potem noc
+	await _frames(420)
+	_shot(out_dir, "night")
+	main.lambo.start_flying(6.0)
+	await _frames(120)
+	_shot(out_dir, "flying")
+	quit()
+
+
+func _frames(n: int):
+	for i in range(n):
+		await physics_frame
+	await process_frame
+
+
+func _shot(dir: String, name: String):
+	root.get_texture().get_image().save_png(dir.path_join(name + ".png"))
+	print("zrzut ", name)

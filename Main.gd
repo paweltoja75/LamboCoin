@@ -6,6 +6,7 @@ extends Node3D
 const Logic = preload("res://lane_logic.gd")
 const Models = preload("res://models.gd")
 const Progression = preload("res://progression.gd")
+const CarModels = preload("res://car_models.gd")
 const GARAGE_SCENE = "res://garage.tscn"
 
 const SPAWN_Z = -150.0
@@ -19,8 +20,10 @@ const DASH_SPACING = 8.0
 const BUILDING_SPACING = 12.0
 const LAMP_SPACING = 24.0
 const NIGHT_CAR_LATERAL_SPEED = 7.0
-const CAMERA_POS = Vector3(0, 3.6, 6.2)
-const CAMERA_TARGET = Vector3(0, 0.9, -12.0)
+# Droga i otoczenie przesuwają się szybciej niż ruch uliczny: gracz jedzie
+# ROAD_FLOW razy szybciej, niż zbliżają się auta, czyli auta jadą do przodu
+# (wolniej od Lambo), a nie stoją na jezdni. Zbliżanie aut = game_speed.
+const ROAD_FLOW = 1.6
 
 const DAY_CAR_COLORS = [
 	Color(0.8, 0.08, 0.1), Color(0.1, 0.3, 0.85), Color(0.95, 0.95, 0.97),
@@ -51,10 +54,8 @@ var scenery = [] # paski na jezdni, latarnie i budynki, zawijane w pętli
 var _distance_since_row = 0.0
 var _rows_spawned = 0
 var _sky_lane = 1
-var _camera_lift = 0.0
 var _was_night = false
 var _game_over_time = 0.0
-var _shake = 0.0
 
 var env: Environment
 var sky_mat: ProceduralSkyMaterial
@@ -169,9 +170,17 @@ func setup_lambo():
 	lambo = Node3D.new()
 	lambo.name = "Lambo"
 	lambo.set_script(load("res://Lambo.gd"))
-	var huracan = Models.huracan(Progression.car_color(save_data))
+	# Węzeł nazywa się "Huracan" (tak oczekuje Lambo.gd), w środku model Toro Verde z Blendera
+	var huracan = Node3D.new()
+	huracan.name = "Huracan"
+	if CarModels.exists(CarModels.PLAYER_CAR):
+		var model = CarModels.make(CarModels.PLAYER_CAR, Progression.car_color(save_data))
+		model.name = "Model"
+		huracan.add_child(model)
+	else:
+		huracan.add_child(Models.huracan(Progression.car_color(save_data)))
 	# Zielone podświetlenie podwozia
-	huracan.add_child(Models.instance(Models.box(Vector3(1.6, 0.02, 3.4)), Models.material(Color(0.2, 1.0, 0.3), 0.0, 0.5, 2.0), Vector3(0, 0.06, 0)))
+	huracan.add_child(Models.instance(Models.box(Vector3(1.6, 0.02, 3.6)), Models.material(Color(0.2, 1.0, 0.3), 0.0, 0.5, 2.0), Vector3(0, 0.05, 0)))
 	lambo.add_child(huracan)
 	var tesla = Models.tesla()
 	add_tesla_smoke(tesla)
@@ -242,12 +251,9 @@ func make_smoke(amount: int, lifetime: float, size: float) -> CPUParticles3D:
 
 func setup_camera():
 	camera = Camera3D.new()
-	# Gra w pionie: trzymamy stałą szerokość kadru, żeby trzy pasy zawsze się mieściły
-	camera.keep_aspect = Camera3D.KEEP_WIDTH
-	camera.fov = 70
-	camera.far = 300
+	camera.set_script(load("res://chase_camera.gd"))
+	camera.target = lambo
 	add_child(camera)
-	camera.look_at_from_position(CAMERA_POS, CAMERA_TARGET)
 
 
 func setup_ui():
@@ -361,17 +367,8 @@ func _physics_process(delta):
 	if phase_label.modulate.a > 0.0:
 		phase_label.modulate.a = maxf(0.0, phase_label.modulate.a - delta * 0.3)
 
-	if _shake > 0.0:
-		_shake = maxf(0.0, _shake - delta)
-		camera.h_offset = rng.randf_range(-1, 1) * _shake * 0.6
-		camera.v_offset = rng.randf_range(-1, 1) * _shake * 0.6
-
-	# Kamera unosi się razem z latającą Teslą (ale nie przy zwykłych skokach)
-	var lift_target = lambo.position.y if lambo.is_flying() else 0.0
-	_camera_lift = lerpf(_camera_lift, lift_target, minf(1.0, 4.0 * delta))
-	camera.look_at_from_position(CAMERA_POS + Vector3(0, _camera_lift, 0), CAMERA_TARGET + Vector3(0, _camera_lift * 0.9, 0))
-
 	if is_game_over:
+		lambo.ground_speed = 0.0
 		return
 
 	time_alive += delta
@@ -388,10 +385,13 @@ func _physics_process(delta):
 
 	game_speed = minf(MAX_SPEED, game_speed + ACCELERATION * delta)
 	var step = game_speed * delta
+	var road_step = step * ROAD_FLOW
+	lambo.ground_speed = game_speed * ROAD_FLOW
+	camera.speed_ratio = (game_speed - START_SPEED) / (MAX_SPEED - START_SPEED)
 
 	for item in scenery:
 		var node = item["node"]
-		node.position.z += step
+		node.position.z += road_step
 		if node.position.z > DESPAWN_Z:
 			# Zawijamy na koniec kolumny, zachowując równe odstępy
 			var span = ceilf((DESPAWN_Z - SPAWN_Z) / item["spacing"] + 1.0) * item["spacing"]
@@ -441,6 +441,9 @@ func update_traffic(delta: float, step: float):
 		var obs = obstacles[i]
 		var node = obs["node"]
 		node.position.z += step * obs["mult"]
+		if not obs["wheels"].is_empty():
+			# Auto jedzie do przodu: koła kręcą się z jego własną prędkością
+			CarModels.roll_wheels(obs["wheels"], step * (ROAD_FLOW - obs["mult"]), 0.33)
 		if obs["state"] != "":
 			update_lane_change(obs, delta)
 		if not obs["passed"] and node.position.z - obs["size"].z * 0.5 > lambo.position.z + Logic.LAMBO_SIZE.z * 0.5:
@@ -588,23 +591,34 @@ func spawn_obstacle(kind: String, lane: int, z: float, model: String = "") -> Di
 	var size: Vector3
 	var mult = 1.0
 	var blinkers = []
+	var wheels = []
 	if kind == "car":
 		size = Logic.CAR_SIZE
-		if model == "":
-			var r = rng.randf()
-			model = "sedan" if r < 0.45 else ("suv" if r < 0.75 else "van")
-		var colors = NIGHT_CAR_COLORS if model == "sport" else DAY_CAR_COLORS
-		node = Models.traffic_car(model, colors[rng.randi_range(0, colors.size() - 1)])
-		if model == "sport":
+		var night_car = model == "sport"
+		var colors = NIGHT_CAR_COLORS if night_car else DAY_CAR_COLORS
+		var color = colors[rng.randi_range(0, colors.size() - 1)]
+		var pool = CarModels.NIGHT_CARS if night_car else CarModels.TRAFFIC_CARS
+		var key = pool[rng.randi_range(0, pool.size() - 1)]
+		if CarModels.exists(key):
+			node = CarModels.make(key, color, size.z)
+			blinkers = CarModels.blinkers(node)
+			wheels = CarModels.wheels(node)
+		else:
+			if model == "":
+				var r = rng.randf()
+				model = "sedan" if r < 0.45 else ("suv" if r < 0.75 else "van")
+			node = Models.traffic_car(model, color)
+			if night_car:
+				blinkers = [Models.blinker(node, -1), Models.blinker(node, 1)]
+		if night_car:
 			mult = Logic.NIGHT_SPEED_MULT
-			blinkers = [Models.blinker(node, -1), Models.blinker(node, 1)]
 	else:
 		size = Logic.BARRIER_SIZE
 		node = make_barrier()
 	node.position = Vector3(Logic.lane_x(lane), 0, z)
 	add_child(node)
 	var obs = {"node": node, "size": size, "kind": kind, "passed": false, "lane": lane,
-		"mult": mult, "state": "", "target": lane, "timer": 0.0, "blinkers": blinkers}
+		"mult": mult, "state": "", "target": lane, "timer": 0.0, "blinkers": blinkers, "wheels": wheels}
 	obstacles.append(obs)
 	return obs
 
@@ -675,7 +689,7 @@ func collect_coin(coin: Node3D):
 func crash():
 	is_game_over = true
 	_game_over_time = Time.get_ticks_msec() / 1000.0
-	_shake = 0.5
+	camera.shake(0.7)
 	lambo.controls_enabled = false
 	var was_best = score > save_data["best_score"]
 	btc_earned = Progression.finish_run(save_data, coins_collected, score)

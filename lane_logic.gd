@@ -108,7 +108,9 @@ const NIGHT_LENGTH = 35.0
 const DUSK_LENGTH = 6.0 # zmierzch i świt
 const CYCLE_LENGTH = DAY_LENGTH + DUSK_LENGTH + NIGHT_LENGTH + DUSK_LENGTH
 
-const NIGHT_SPEED_MULT = 1.45 # nocne auta pędzą szybciej niż dzienny ruch
+# Nocne auta jadą szybciej niż dzienny ruch, więc zbliżają się do Lambo wolniej
+# (dzienne auta zbliżają się z mnożnikiem 1.0). Trudność dają zmiany pasów.
+const NIGHT_SPEED_MULT = 0.72
 const NIGHT_LANE_CHANGE_CHANCE = 0.55
 const BLINK_TIME = 0.9 # tyle sekund kierunkowskaz miga przed zmianą pasa
 const NIGHT_SAFE_GAP = 85.0 # pusta przerwa przed pierwszym nocnym rzędem

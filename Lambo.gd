@@ -7,11 +7,12 @@ extends Node3D
 signal flight_ended
 
 const Logic = preload("res://lane_logic.gd")
+const CarModels = preload("res://car_models.gd")
 
 const JUMP_VELOCITY = 9.5
 const GRAVITY = 26.0
 const FAST_FALL_GRAVITY = 80.0
-const LANE_CHANGE_SPEED = 32.0 # m/s w bok: zmiana pasa trwa ok. 0,1 s
+const LANE_CHANGE_TIME = 0.11 # s: szybka zmiana pasa z wyhamowaniem na końcu
 const FLY_CLIMB_SPEED = 7.0
 const LANDING_GRACE = 1.0 # sekundy nietykalności po wylądowaniu
 
@@ -24,6 +25,11 @@ var flight_duration = Logic.FLIGHT_DURATION # ulepszenie "Turbo Tesli"
 var flight_time_left = 0.0
 var landing_grace_left = 0.0
 var _landing = false
+var ground_speed = 0.0 # m/s, ustawia gra - do kręcenia kołami
+var _lane_from_x = 0.0
+var _lane_t = 1.0
+var _wheels = []
+var _pitch = 0.0
 
 var _touch_start = Vector2.ZERO
 var _touching = false
@@ -33,6 +39,10 @@ const SWIPE_TRIGGER = 40.0 # pikseli - gest działa od razu w trakcie przesuwani
 
 func _ready():
 	position = Vector3(Logic.lane_x(lane), 0.0, 0.0)
+	_lane_from_x = position.x
+	var huracan = get_node_or_null("Huracan")
+	if huracan:
+		_wheels = CarModels.wheels(huracan)
 
 
 func is_on_ground() -> bool:
@@ -59,7 +69,11 @@ func start_flying(duration: float = -1.0):
 func change_lane(direction: int):
 	if not controls_enabled:
 		return
-	lane = Logic.clamp_lane(lane + direction)
+	var new_lane = Logic.clamp_lane(lane + direction)
+	if new_lane != lane:
+		lane = new_lane
+		_lane_from_x = position.x
+		_lane_t = 0.0
 
 
 func jump():
@@ -120,10 +134,23 @@ func _apply_swipe(delta: Vector2, min_distance: float) -> bool:
 
 
 func _physics_process(delta):
-	# Płynny ruch między pasami + lekki przechył w stronę skrętu
+	# Zmiana pasa: szybki start i miękkie wyhamowanie (ease-out), przechył nadwozia
+	# na zewnątrz zakrętu, lekkie odbicie przy lądowaniu i pochylenie w skoku.
 	var target_x = Logic.lane_x(lane)
-	position.x = move_toward(position.x, target_x, LANE_CHANGE_SPEED * lane_speed_mult * delta)
-	rotation.z = lerp(rotation.z, clampf((position.x - target_x) * 0.12, -0.25, 0.25), 10.0 * delta)
+	var prev_x = position.x
+	if _lane_t < 1.0:
+		_lane_t = minf(1.0, _lane_t + delta / (LANE_CHANGE_TIME / lane_speed_mult))
+		var e = 1.0 - pow(1.0 - _lane_t, 3.0)
+		position.x = lerpf(_lane_from_x, target_x, e)
+	else:
+		position.x = target_x
+	var lateral_v = (position.x - prev_x) / maxf(delta, 0.0001)
+	rotation.z = lerpf(rotation.z, clampf(lateral_v * 0.006, -0.12, 0.12), 12.0 * delta)
+	rotation.y = lerpf(rotation.y, clampf(-lateral_v * 0.004, -0.1, 0.1), 14.0 * delta)
+	var pitch_target = 0.0 if is_on_ground() or is_flying() else clampf(-vertical_velocity * 0.012, -0.12, 0.1)
+	_pitch = lerpf(_pitch, pitch_target, 8.0 * delta)
+	rotation.x = _pitch
+	CarModels.roll_wheels(_wheels, ground_speed * delta, 0.34, clampf(-lateral_v * 0.01, -0.3, 0.3))
 
 	if landing_grace_left > 0.0:
 		landing_grace_left = maxf(0.0, landing_grace_left - delta)

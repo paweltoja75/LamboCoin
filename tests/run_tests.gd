@@ -130,7 +130,7 @@ func test_day_night_logic():
 	check(Logic.darkness(Logic.CYCLE_LENGTH + 1.0) == 0.0, "po nocy wraca dzień")
 	check(Logic.row_gap(30.0, false) < Logic.row_gap(30.0, true), "w dzień ruch jest gęstszy niż w nocy")
 	check(Logic.max_blocked(50.0, false) == 2 and Logic.max_blocked(50.0, true) == 1, "w nocy mniej aut naraz")
-	check(Logic.NIGHT_SPEED_MULT > 1.0, "nocne auta jadą szybciej")
+	check(Logic.NIGHT_SPEED_MULT < 1.0, "nocne auta jadą szybciej (zbliżają się wolniej niż dzienne)")
 	# Zmiana pasa nocnego auta
 	check(Logic.lane_change_is_safe(1, -80.0, []), "pusty pas: można zjechać")
 	check(not Logic.lane_change_is_safe(3, -80.0, []), "nie można zjechać poza drogę")
@@ -145,7 +145,7 @@ func test_night_traffic(main):
 	main._was_night = true # bez automatycznej przerwy w ruchu podczas testu
 	var obs = main.spawn_obstacle("car", 0, -110.0, "sport")
 	obs["state"] = "idle"
-	check(obs["mult"] > 1.0, "nocne auto jest szybsze")
+	check(obs["mult"] < 1.0, "nocne auto jest szybsze od dziennego ruchu")
 	var saw_blink = false
 	for i in range(90):
 		await physics_frame
@@ -190,6 +190,53 @@ func test_instant_swipe(lambo):
 	lambo._unhandled_input(release)
 	check(lambo.lane == start_lane - 1, "puszczenie palca nie zmienia pasa drugi raz")
 	lambo.change_lane(start_lane - lambo.lane)
+
+
+# Kamera: przeszkody 20-150 m przed autem są widoczne nad dachem auta gracza
+# i poniżej napisów HUD, na każdym pasie, z autem na każdym pasie,
+# na telefonie 9:16 i na wysokim telefonie 9:20.
+func test_obstacles_visible(main):
+	var all_ok = true
+	var old_size = root.size
+	for screen in [Vector2i(720, 1280), Vector2i(720, 1600)]:
+		root.size = screen
+		await process_frame
+		for player_lane in range(3):
+			var ok = await obstacles_visible_from_lane(main, player_lane, Vector2(screen))
+			all_ok = all_ok and ok
+	root.size = old_size
+	check(all_ok, "przeszkody 20-150 m przed autem są widoczne nad autem i pod HUD-em na każdym pasie")
+	main.lambo.change_lane(1 - main.lambo.lane)
+	for i in range(30):
+		await physics_frame
+
+
+func obstacles_visible_from_lane(main, player_lane: int, size: Vector2) -> bool:
+	var lambo = main.lambo
+	var cam: Camera3D = main.camera
+	var hud_bottom = 160.0 # wynik i statystyki zajmują górne ~150 px
+	lambo.change_lane(player_lane - lambo.lane)
+	for i in range(30):
+		await physics_frame
+	cam.snap()
+	# Najwyższy punkt auta gracza na ekranie (dach i spojler)
+	var car_top = size.y
+	for x in [-0.9, 0.0, 0.9]:
+		for z in [-2.2, 0.0, 2.3]:
+			var p = cam.unproject_position(lambo.global_position + Vector3(x, 1.25, z))
+			car_top = minf(car_top, p.y)
+	var ok = true
+	for lane in range(3):
+		for d in [20.0, 40.0, 80.0, 150.0]:
+			var base = Vector3(Logic.lane_x(lane), 0.0, -d)
+			var bottom = cam.unproject_position(base)
+			var top = cam.unproject_position(base + Vector3(0, Logic.CAR_SIZE.y, 0))
+			var visible = bottom.x > 0 and bottom.x < size.x and not cam.is_position_behind(base) \
+				and bottom.y < car_top and top.y > hud_bottom
+			if not visible:
+				ok = false
+				print("niewidoczne (%dx%d): gracz na pasie %d, przeszkoda pas %d, %d m (dół %.0f, dach auta %.0f, góra %.0f)" % [size.x, size.y, player_lane, lane, d, bottom.y, car_top, top.y])
+	return ok
 
 
 func test_flying_tesla(main):
@@ -362,6 +409,7 @@ func test_game_scene():
 
 	await test_flying_tesla(main)
 	await test_night_traffic(main)
+	await test_obstacles_visible(main)
 	for obs in main.obstacles:
 		obs["node"].queue_free()
 	main.obstacles.clear()
