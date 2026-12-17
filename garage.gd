@@ -19,10 +19,15 @@ var menu: Control
 var shop: Control
 var shop_list: VBoxContainer
 var shop_btc_label: Label
+var drive_button: Button
+var car_name_label: Label
+# Auto oglądane w salonie (strzałki ◀ ▶). Może być jeszcze niekupione.
+var browse_key: String
 
 
 func _ready():
 	data = Progression.load_save(save_path)
+	browse_key = data["car"]
 	build_showroom()
 	build_ui()
 	refresh()
@@ -91,8 +96,8 @@ func build_showroom():
 func spawn_car():
 	if car:
 		car.queue_free()
-	if CarModels.exists(CarModels.PLAYER_CAR):
-		car = CarModels.make(CarModels.PLAYER_CAR, Progression.car_color(data))
+	if CarModels.exists(browse_key):
+		car = CarModels.make(browse_key, Progression.car_color(data))
 	else:
 		car = Models.huracan(Progression.car_color(data))
 	car.position.y = 0.15
@@ -153,10 +158,29 @@ func build_ui():
 	buttons.add_theme_constant_override("separation", 24)
 	menu.add_child(buttons)
 
-	var drive = big_button("JEDŹ  ▶", Color(0.1, 0.75, 0.25))
-	drive.name = "DriveButton"
-	drive.pressed.connect(start_game)
-	buttons.add_child(drive)
+	# Wybór auta: strzałki po bokach platformy, nazwa i klasa nad przyciskami
+	car_name_label = label("", 46, Color.WHITE)
+	car_name_label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	car_name_label.offset_top = -500
+	car_name_label.offset_bottom = -430
+	car_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	menu.add_child(car_name_label)
+	for dir in [-1, 1]:
+		var arrow = big_button("◀" if dir < 0 else "▶", Color(0.15, 0.15, 0.2, 0.85))
+		arrow.name = "PrevCar" if dir < 0 else "NextCar"
+		arrow.set_anchors_preset(Control.PRESET_CENTER_LEFT if dir < 0 else Control.PRESET_CENTER_RIGHT)
+		arrow.custom_minimum_size = Vector2(100, 130)
+		arrow.offset_left = 16 if dir < 0 else -116
+		arrow.offset_right = 116 if dir < 0 else -16
+		arrow.offset_top = -40
+		arrow.offset_bottom = 90
+		arrow.pressed.connect(func(): browse(dir))
+		menu.add_child(arrow)
+
+	drive_button = big_button("JEDŹ  ▶", Color(0.1, 0.75, 0.25))
+	drive_button.name = "DriveButton"
+	drive_button.pressed.connect(drive_or_buy)
+	buttons.add_child(drive_button)
 
 	var tuning = big_button("TUNING", Color(0.95, 0.55, 0.05))
 	tuning.name = "TuningButton"
@@ -202,9 +226,26 @@ func build_ui():
 func refresh():
 	btc_label.text = "₿ %d BTC" % data["btc"]
 	best_label.text = "Rekord: %d" % data["best_score"]
-	stats_label.text = "Toro Verde  •  %s\n%d KM   Skrzynia %d/5   Lot Tesli %d s" % [
-		Progression.COLORS[data["color"]]["name"], Progression.horsepower(data),
-		data["levels"]["gearbox"], roundi(Progression.flight_duration(data, 20.0))]
+	var info = Progression.CARS[browse_key]
+	var owned = data["owned_cars"].has(browse_key)
+	var idx = Progression.CAR_ORDER.find(browse_key) + 1
+	car_name_label.text = "%s   klasa %s" % [info["name"], info["class"]]
+	var hp = info["hp"] + data["levels"]["engine"] * 45
+	stats_label.text = "Auto %d/%d  •  %d KM  •  BTC x%.2f\n%s   Lot Tesli %d s" % [
+		idx, Progression.CAR_ORDER.size(), hp,
+		info["mult"] * (1.0 + 0.25 * data["levels"]["engine"]),
+		Progression.COLORS[data["color"]]["name"], roundi(Progression.flight_duration(data, 20.0))]
+	drive_button.add_theme_font_size_override("font_size", 44)
+	if owned:
+		drive_button.text = "JEDŹ  ▶"
+		drive_button.add_theme_stylebox_override("normal", panel_style(Color(0.1, 0.75, 0.25)))
+	elif data["btc"] >= info["cost"]:
+		drive_button.text = "KUP  ₿ %d" % info["cost"]
+		drive_button.add_theme_stylebox_override("normal", panel_style(Color(0.85, 0.6, 0.05)))
+	else:
+		drive_button.text = "₿ %d  (brakuje %d)" % [info["cost"], info["cost"] - data["btc"]]
+		drive_button.add_theme_font_size_override("font_size", 34)
+		drive_button.add_theme_stylebox_override("normal", panel_style(Color(0.3, 0.3, 0.34)))
 	shop_btc_label.text = "₿ %d" % data["btc"]
 	if shop.visible:
 		build_shop_list()
@@ -266,6 +307,32 @@ func build_shop_list():
 
 func start_game():
 	get_tree().change_scene_to_file(GAME_SCENE)
+
+
+# Strzałki: przegląd całej drabinki aut, także tych jeszcze niekupionych
+func browse(dir: int):
+	var i = Progression.CAR_ORDER.find(browse_key)
+	browse_key = Progression.CAR_ORDER[posmod(i + dir, Progression.CAR_ORDER.size())]
+	spawn_car()
+	refresh()
+
+
+# Główny przycisk: kupione auto -> wybierz i jedź, niekupione -> kup (jeśli stać)
+func drive_or_buy() -> bool:
+	if data["owned_cars"].has(browse_key):
+		Progression.choose_car(data, browse_key)
+		Progression.write_save(data, save_path)
+		start_game()
+		return true
+	return buy_car(browse_key)
+
+
+func buy_car(key: String) -> bool:
+	var ok = Progression.choose_car(data, key)
+	if ok:
+		Progression.write_save(data, save_path)
+	refresh()
+	return ok
 
 
 func open_shop():

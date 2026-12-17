@@ -14,9 +14,23 @@ func _initialize():
 	root.add_child(main)
 	await process_frame
 	main.lambo.landing_grace_left = 1.0e9 # zrzuty: bez wypadków
+	main._next_chase = 1e9
 	main.lambo.change_lane(-1)
 	await _frames(330)
 	_shot(out_dir, "day")
+	main.start_chase()
+	await _frames(200)
+	_shot(out_dir, "police")
+	main.end_chase(true)
+	main.lambo.start_powerup("shield", 8.0)
+	main._jam_rows_left = 0
+	main.spawn_jam_row(-60.0)
+	await _frames(40)
+	_shot(out_dir, "shield_jam")
+	main.lambo.shield_left = 0.0
+	main.lambo.start_powerup("nitro", 3.0)
+	await _frames(60)
+	_shot(out_dir, "nitro")
 	main.lambo.jump()
 	await _frames(14)
 	_shot(out_dir, "jump")

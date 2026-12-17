@@ -72,14 +72,16 @@ func near_miss(pos: Vector3, combo: int):
 	vibrate(25)
 
 
-func crash(pos: Vector3):
+# slowmo = false: krótkie uderzenie (tarcza, nitro) bez zwolnienia czasu
+func crash(pos: Vector3, slowmo: bool = true):
 	_sparks.global_position = pos + Vector3(0, 0.6, -1.8)
 	_sparks.restart()
 	_smoke.global_position = pos + Vector3(0, 0.8, -1.5)
 	_smoke.restart()
-	Engine.time_scale = 0.35
-	_slowmo_left = 0.7
-	vibrate(220)
+	if slowmo:
+		Engine.time_scale = 0.35
+		_slowmo_left = 0.7
+		vibrate(220)
 
 
 func popup(pos: Vector3, text: String, color: Color):

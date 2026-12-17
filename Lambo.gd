@@ -31,6 +31,12 @@ var _lane_t = 1.0
 var _wheels = []
 var _pitch = 0.0
 
+# Power-upy na ziemi (sekundy do końca)
+var shield_left = 0.0
+var magnet_left = 0.0
+var nitro_left = 0.0
+var _shield_bubble: MeshInstance3D
+
 var _touch_start = Vector2.ZERO
 var _touching = false
 var _swiped = false # w tym dotknięciu gest już zadziałał
@@ -55,7 +61,55 @@ func is_flying() -> bool:
 
 
 func is_invulnerable() -> bool:
-	return is_flying() or landing_grace_left > 0.0
+	return is_flying() or landing_grace_left > 0.0 or nitro_left > 0.0
+
+
+func has_shield() -> bool:
+	return shield_left > 0.0
+
+
+# kind: "tesla", "shield", "magnet", "nitro"
+func start_powerup(kind: String, duration: float):
+	match kind:
+		"tesla":
+			start_flying()
+		"shield":
+			shield_left = duration
+		"magnet":
+			magnet_left = duration
+		"nitro":
+			nitro_left = duration
+	_update_bubble()
+
+
+# Tarcza przyjęła uderzenie: znika, chwila nietykalności
+func use_shield():
+	shield_left = 0.0
+	landing_grace_left = LANDING_GRACE
+	_update_bubble()
+
+
+func _update_bubble():
+	if _shield_bubble == null:
+		_shield_bubble = MeshInstance3D.new()
+		_shield_bubble.name = "ShieldBubble"
+		var m = SphereMesh.new()
+		m.radius = 2.6
+		m.height = 3.4
+		m.radial_segments = 24
+		m.rings = 12
+		_shield_bubble.mesh = m
+		var mat = StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.albedo_color = Color(0.25, 0.6, 1.0, 0.22)
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_shield_bubble.material_override = mat
+		_shield_bubble.position.y = 0.7
+		_shield_bubble.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_shield_bubble)
+	_shield_bubble.visible = shield_left > 0.0
 
 
 func start_flying(duration: float = -1.0):
@@ -154,6 +208,15 @@ func _physics_process(delta):
 
 	if landing_grace_left > 0.0:
 		landing_grace_left = maxf(0.0, landing_grace_left - delta)
+	magnet_left = maxf(0.0, magnet_left - delta)
+	nitro_left = maxf(0.0, nitro_left - delta)
+	if shield_left > 0.0:
+		shield_left = maxf(0.0, shield_left - delta)
+		# Ostatnie 2 s: tarcza miga
+		_shield_bubble.visible = shield_left > 2.0 or fmod(shield_left, 0.3) > 0.15
+		_shield_bubble.rotation.y += delta
+		if shield_left == 0.0:
+			_shield_bubble.visible = false
 
 	if is_flying():
 		_process_flight(delta)
