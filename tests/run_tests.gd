@@ -30,6 +30,7 @@ func _initialize():
 	test_flight_logic()
 	test_day_night_logic()
 	test_progression()
+	test_car_models()
 	await test_garage_scene()
 	await test_game_scene()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_SAVE))
@@ -265,6 +266,30 @@ func test_progression():
 	var loaded = Progression.load_save(TEST_SAVE)
 	check(loaded["btc"] == data["btc"] and loaded["color"] == "orange" and loaded["levels"]["turbo"] == 5 and loaded["owned_colors"].has("orange"), "po ponownym uruchomieniu wszystko jest zapamiętane")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_SAVE))
+
+
+func test_car_models():
+	# Modele z tools/blender/build_cars.py: każdy ma węzły z szablonu, które gra wykorzystuje
+	var dir = DirAccess.open("res://assets/cars")
+	var count = 0
+	for f in dir.get_files():
+		if not f.ends_with(".glb"):
+			continue
+		count += 1
+		var car = load("res://assets/cars/" + f).instantiate()
+		var ok = true
+		for n in ["Body", "HeadLights", "BrakeLights", "Blinker_L", "Blinker_R", "Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"]:
+			if car.find_child(n, true, false) == null:
+				ok = false
+				print("brak węzła ", n, " w ", f)
+		var body = car.find_child("Body", true, false) as MeshInstance3D
+		ok = ok and body != null and body.mesh.surface_get_material(0).resource_name == "Paint"
+		# Koło obraca się wokół własnej osi: środek węzła koła jest na wysokości promienia
+		var wheel = car.find_child("Wheel_FL", true, false) as Node3D
+		ok = ok and wheel != null and wheel.position.y > 0.25 and wheel.position.y < 0.4
+		check(ok, "model %s ma lakier, światła, kierunkowskazy i 4 koła" % f)
+		car.free()
+	check(count >= 12, "w garażu jest 12 modeli aut (jest %d)" % count)
 
 
 func test_garage_scene():
