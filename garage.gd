@@ -4,6 +4,7 @@ extends Node3D
 
 const Models = preload("res://models.gd")
 const Progression = preload("res://progression.gd")
+const CarModels = preload("res://car_models.gd")
 const GAME_SCENE = "res://main.tscn"
 
 var save_path = Progression.SAVE_PATH
@@ -90,7 +91,10 @@ func build_showroom():
 func spawn_car():
 	if car:
 		car.queue_free()
-	car = Models.huracan(Progression.car_color(data))
+	if CarModels.exists(CarModels.PLAYER_CAR):
+		car = CarModels.make(CarModels.PLAYER_CAR, Progression.car_color(data))
+	else:
+		car = Models.huracan(Progression.car_color(data))
 	car.position.y = 0.15
 	turntable.add_child(car)
 
@@ -198,7 +202,7 @@ func build_ui():
 func refresh():
 	btc_label.text = "₿ %d BTC" % data["btc"]
 	best_label.text = "Rekord: %d" % data["best_score"]
-	stats_label.text = "Lamborghini Huracan  •  %s\n%d KM   Skrzynia %d/5   Lot Tesli %d s" % [
+	stats_label.text = "Toro Verde  •  %s\n%d KM   Skrzynia %d/5   Lot Tesli %d s" % [
 		Progression.COLORS[data["color"]]["name"], Progression.horsepower(data),
 		data["levels"]["gearbox"], roundi(Progression.flight_duration(data, 20.0))]
 	shop_btc_label.text = "₿ %d" % data["btc"]

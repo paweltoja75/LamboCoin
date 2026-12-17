@@ -402,10 +402,14 @@ func test_game_scene():
 	main.coins.clear()
 	main._distance_since_row = -100000.0 # bez nowych rzędów w trakcie testu
 
+	var score_before = main.score
+	var distance_points = 20 * main.game_speed * main.ROAD_FLOW / 60.0 / 10.0
 	main.spawn_coin(lambo.lane, -3.0, 0.7)
 	for i in range(20):
 		await physics_frame
-	check(main.score == 10 and main.coins_collected == 1, "zebranie monety daje 10 punktów")
+	var gained = main.score - score_before
+	check(gained >= 10 and gained <= 10 + ceili(distance_points) and main.coins_collected == 1, "zebranie monety daje 10 punktów (+ punkty za dystans)")
+	check(main.score > 0 and score_before > 0, "punkty za przejechany dystans")
 
 	await test_flying_tesla(main)
 	await test_night_traffic(main)
@@ -413,6 +417,24 @@ func test_game_scene():
 	for obs in main.obstacles:
 		obs["node"].queue_free()
 	main.obstacles.clear()
+
+	# Wyprzedzenie na styk: auto jedzie na naszym pasie, w ostatniej chwili zmiana pasa
+	var nm_before = main.near_misses
+	var lane_now = lambo.lane
+	main.spawn_obstacle("car", lane_now, -30.0)
+	for i in range(15):
+		await physics_frame
+	lambo.change_lane(1 if lane_now < 2 else -1)
+	for i in range(60):
+		await physics_frame
+	check(not main.is_game_over and main.near_misses == nm_before + 1, "ominięcie auta w ostatniej chwili = wyprzedzenie na styk")
+	check(main.combo >= 1, "wyprzedzenie na styk uruchamia combo")
+	for obs in main.obstacles:
+		obs["node"].queue_free()
+	main.obstacles.clear()
+	lambo.change_lane(1 - lambo.lane)
+	for i in range(10):
+		await physics_frame
 
 	var overtaken_before = main.overtaken
 	main.spawn_obstacle("car", 0, -8.0)

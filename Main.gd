@@ -47,6 +47,13 @@ var btc_earned = 0
 
 var lambo: Node3D
 var camera: Camera3D
+var effects: Node3D
+var near_misses = 0
+var combo = 0
+var _combo_timer = 0.0
+var _distance_acc = 0.0
+const NEAR_MISS_POINTS = 25
+const COMBO_WINDOW = 3.0 # s na kolejne wyprzedzenie na styk
 var obstacles = [] # [{node, size, kind, passed, lane, mult, state, target, timer, blinkers}]
 var coins = [] # [Node3D]
 var powerups = [] # [Node3D] - latające Tesle do zebrania
@@ -81,6 +88,10 @@ func _ready():
 	setup_city()
 	setup_lambo()
 	setup_camera()
+	effects = Node3D.new()
+	effects.set_script(load("res://effects.gd"))
+	effects.camera = camera
+	add_child(effects)
 	setup_ui()
 	apply_daylight(0.0)
 
@@ -388,6 +399,17 @@ func _physics_process(delta):
 	var road_step = step * ROAD_FLOW
 	lambo.ground_speed = game_speed * ROAD_FLOW
 	camera.speed_ratio = (game_speed - START_SPEED) / (MAX_SPEED - START_SPEED)
+	effects.set_speed(camera.speed_ratio)
+	# Punkty za dystans: 1 pkt co 10 m
+	_distance_acc += road_step
+	if _distance_acc >= 10.0:
+		var pts = floori(_distance_acc / 10.0)
+		_distance_acc -= pts * 10.0
+		add_score(pts)
+	if _combo_timer > 0.0:
+		_combo_timer -= delta
+		if _combo_timer <= 0.0:
+			combo = 0
 
 	for item in scenery:
 		var node = item["node"]
@@ -446,10 +468,15 @@ func update_traffic(delta: float, step: float):
 			CarModels.roll_wheels(obs["wheels"], step * (ROAD_FLOW - obs["mult"]), 0.33)
 		if obs["state"] != "":
 			update_lane_change(obs, delta)
+		# Auto na pasie gracza tuż przed nim = zagrożenie; jeśli gracz je ominie, to "na styk"
+		if not obs["passed"] and obs["lane"] == lambo.lane and node.position.z > -28.0 and not lambo.is_flying():
+			obs["threat"] = true
 		if not obs["passed"] and node.position.z - obs["size"].z * 0.5 > lambo.position.z + Logic.LAMBO_SIZE.z * 0.5:
 			obs["passed"] = true
 			if obs["kind"] == "car":
 				overtaken += 1
+				if obs["threat"] and absi(obs["lane"] - lambo.lane) == 1 and lambo.is_on_ground():
+					near_miss(node.global_position)
 		if node.position.z > DESPAWN_Z:
 			node.queue_free()
 			obstacles.remove_at(i)
@@ -618,7 +645,7 @@ func spawn_obstacle(kind: String, lane: int, z: float, model: String = "") -> Di
 	node.position = Vector3(Logic.lane_x(lane), 0, z)
 	add_child(node)
 	var obs = {"node": node, "size": size, "kind": kind, "passed": false, "lane": lane,
-		"mult": mult, "state": "", "target": lane, "timer": 0.0, "blinkers": blinkers, "wheels": wheels}
+		"mult": mult, "state": "", "target": lane, "timer": 0.0, "blinkers": blinkers, "wheels": wheels, "threat": false}
 	obstacles.append(obs)
 	return obs
 
@@ -679,23 +706,44 @@ func spawn_powerup(lane: int, z: float) -> Node3D:
 
 func collect_coin(coin: Node3D):
 	coins_collected += 1
-	score += COIN_VALUE
-	score_label.text = "BTC SCORE: " + str(score)
+	add_score(COIN_VALUE)
+	effects.coin(coin.global_position)
 	if coin_sound.stream:
+		# Seria monet: dźwięk lekko rośnie
+		coin_sound.pitch_scale = minf(1.6, coin_sound.pitch_scale + 0.04) if coin_sound.playing else 1.0
 		coin_sound.play()
 	coin.queue_free()
+
+
+func add_score(points: int):
+	score += points
+	if score_label:
+		score_label.text = "BTC SCORE: " + str(score)
+
+
+# Wyprzedzenie na styk: punkty rosną z combo, +1 BTC, kopniak kamery
+func near_miss(pos: Vector3):
+	near_misses += 1
+	combo = combo + 1 if _combo_timer > 0.0 else 1
+	_combo_timer = COMBO_WINDOW
+	coins_collected += 1
+	add_score(NEAR_MISS_POINTS * combo)
+	camera.boost = 1.0
+	camera.shake(0.12)
+	effects.near_miss(pos, combo)
 
 
 func crash():
 	is_game_over = true
 	_game_over_time = Time.get_ticks_msec() / 1000.0
 	camera.shake(0.7)
+	effects.crash(lambo.global_position)
 	lambo.controls_enabled = false
 	var was_best = score > save_data["best_score"]
 	btc_earned = Progression.finish_run(save_data, coins_collected, score)
 	Progression.write_save(save_data, save_path)
-	game_over_label.text = "REKT!\nWypadek na autostradzie!\n\nWynik: %d%s\nWyprzedzone auta: %d\n+%d BTC  (razem ₿ %d)" % [
-		score, "  NOWY REKORD!" if was_best and score > 0 else "", overtaken, btc_earned, save_data["btc"]]
+	game_over_label.text = "REKT!\nWypadek na autostradzie!\n\nWynik: %d%s\nWyprzedzone auta: %d  (na styk: %d)\n+%d BTC  (razem ₿ %d)" % [
+		score, "  NOWY REKORD!" if was_best and score > 0 else "", overtaken, near_misses, btc_earned, save_data["btc"]]
 	game_over_label.visible = true
 	game_over_panel.visible = true
 	game_over_panel.get_parent().get_node("Dim").visible = true
