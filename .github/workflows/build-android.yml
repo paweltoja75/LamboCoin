@@ -21,7 +21,12 @@ jobs:
           cp -rn /root/.local/share/godot/export_templates/* ~/.local/share/godot/export_templates/ || true
           
           mkdir -p ~/.android
-          keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore ~/.android/debug.keystore -storepass android -dname "CN=Android Debug,O=Android,C=US" -validity 9999
+          # Stały klucz debug z repozytorium: każdy nowy APK instaluje się jako
+          # aktualizacja poprzedniego (bez odinstalowania i bez utraty zapisu gry).
+          # To zwykły klucz debug Androida (hasło "android"), nie klucz do sklepu.
+          cp android/debug.keystore ~/.android/debug.keystore
+          # Numer wersji rośnie z każdym buildem, więc Android przyjmuje aktualizację
+          sed -i "s/^version\/code=.*/version\/code=${{ github.run_number }}/" export_presets.cfg
           
           JAVA_PATH=$(dirname $(dirname $(readlink -f $(which javac))))
           SDK_PATH=${ANDROID_SDK_ROOT:-/usr/lib/android-sdk}

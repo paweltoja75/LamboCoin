@@ -256,7 +256,7 @@ func make_smoke(amount: int, lifetime: float, size: float) -> CPUParticles3D:
 	curve.add_point(Vector2(1, 1.0))
 	p.scale_amount_curve = curve
 	p.scale_amount_min = 1.0
-	p.scale_amount_max = 2.2
+	p.scale_amount_max = 1.3
 	return p
 
 
