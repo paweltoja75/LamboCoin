@@ -13,6 +13,7 @@ const FLY_PULLBACK = Vector3(0, 1.6, 3.2)
 
 var target: Node3D
 var speed_ratio = 0.0 # 0..1, ustawia gra
+var curve_roll = 0.0 # przechył kadru w zakręcie (ustawia gra)
 var boost = 0.0 # 0..1, chwilowy "kopniak" kadru (nitro, wyprzedzenie)
 var _x = 0.0
 var _lift = 0.0
@@ -65,7 +66,7 @@ func _apply(_delta: float):
 	var pos = base + OFFSET + FLY_PULLBACK * _fly + Vector3(0, _lift, 0)
 	var look = base + LOOK_AHEAD + Vector3(0, _lift * 0.85, 0)
 	look_at_from_position(pos, look)
-	rotate_object_local(Vector3.FORWARD, _roll)
+	rotate_object_local(Vector3.FORWARD, _roll + curve_roll)
 	if _shake > 0.0:
 		h_offset = _rng.randf_range(-1, 1) * _shake * 0.5
 		v_offset = _rng.randf_range(-1, 1) * _shake * 0.5

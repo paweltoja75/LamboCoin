@@ -35,6 +35,7 @@ var _pitch = 0.0
 var shield_left = 0.0
 var magnet_left = 0.0
 var nitro_left = 0.0
+var drift_yaw = 0.0 # etap drift: auto jedzie bokiem (ustawia gra)
 var _shield_bubble: MeshInstance3D
 
 var _touch_start = Vector2.ZERO
@@ -200,7 +201,7 @@ func _physics_process(delta):
 		position.x = target_x
 	var lateral_v = (position.x - prev_x) / maxf(delta, 0.0001)
 	rotation.z = lerpf(rotation.z, clampf(lateral_v * 0.006, -0.12, 0.12), 12.0 * delta)
-	rotation.y = lerpf(rotation.y, clampf(-lateral_v * 0.004, -0.1, 0.1), 14.0 * delta)
+	rotation.y = lerpf(rotation.y, clampf(-lateral_v * 0.004, -0.1, 0.1) + drift_yaw, 10.0 * delta)
 	var pitch_target = 0.0 if is_on_ground() or is_flying() else clampf(-vertical_velocity * 0.012, -0.12, 0.1)
 	_pitch = lerpf(_pitch, pitch_target, 8.0 * delta)
 	rotation.x = _pitch

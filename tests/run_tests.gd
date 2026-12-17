@@ -605,6 +605,35 @@ func test_powerups_and_police(main):
 	main._next_chase = 1e9
 	clear_road(main)
 
+	# Etap DRIFT: droga wije się w zakrętach, auto jedzie bokiem, punkty za drift
+	var t_before = main.time_alive
+	main.time_alive = main.DRIFT_START + 0.5
+	for i in range(90):
+		await physics_frame
+	check(main.drifting and absf(main.curve) > 0.0, "etap DRIFT: droga skręca")
+	var far = main.spawn_obstacle("car", 1, -120.0)
+	await physics_frame
+	await physics_frame
+	check(absf(far["node"].position.x - Logic.lane_x(1)) > 1.0, "zakręt: dalekie auta są przesunięte razem z drogą")
+	check(main.drift_points > 0.0 and absf(lambo.drift_yaw) > 0.0, "w zakręcie auto jedzie bokiem i zbiera punkty driftu")
+	var coins_b = main.coins_collected
+	main.spawn_coin(lambo.lane, -4.0, 0.7)
+	for i in range(20):
+		await physics_frame
+	check(main.coins_collected == coins_b + 1, "w zakręcie zbieranie monet działa jak na prostej")
+	clear_road(main)
+	main.drift_points = 500.0
+	coins_b = main.coins_collected
+	main.time_alive = main.DRIFT_START + main.DRIFT_LENGTH + 0.5
+	for i in range(3):
+		await physics_frame
+	check(not main.drifting and main.coins_collected == coins_b + floori(500.0 / main.DRIFT_BTC_PER_POINTS), "koniec driftu: punkty zamieniają się na BTC")
+	for i in range(120):
+		await physics_frame
+	check(main.curve == 0.0, "po drifcie droga znów jest prosta")
+	main.time_alive = t_before
+	clear_road(main)
+
 	# Etapy: po pełnym cyklu dnia i nocy hiperprzestrzeń, potem nowe miasto
 	check(Towns.index_at(0.0, Logic.CYCLE_LENGTH) == 0 and Towns.index_at(Logic.CYCLE_LENGTH + 1.0, Logic.CYCLE_LENGTH) == 1 and Towns.TOWNS.size() >= 4, "4 miasta, co cykl dnia i nocy kolejne")
 	var saved_time = main.time_alive

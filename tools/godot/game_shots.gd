@@ -19,6 +19,12 @@ func _initialize():
 	main.lambo.change_lane(-1)
 	await _frames(330)
 	_shot(out_dir, "day")
+	main.time_alive = main.DRIFT_START + 0.3
+	await _frames(100)
+	_shot(out_dir, "drift_1")
+	await _frames(270)
+	_shot(out_dir, "drift_2")
+	main.time_alive = 5.0
 	main.start_chase()
 	await _frames(200)
 	_shot(out_dir, "police")

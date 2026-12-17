@@ -76,8 +76,24 @@ var _police_block_timer = 0.0
 var caught_by_police = false
 var siren: AudioStreamPlayer
 var sfx = {} # nazwa -> AudioStreamPlayer
-var asphalt_mat: StandardMaterial3D
-var grass_mat: StandardMaterial3D
+var asphalt_mat: ShaderMaterial
+var grass_mat: ShaderMaterial
+var _uv_road = 0.0
+var _uv_grass = 0.0
+var bend_mats = [] # materiały długich pasów drogi, wyginane w zakręcie
+var curve = 0.0 # aktualne wygięcie drogi (x += curve * z^2)
+var _bent = {} # węzeł -> przesunięcie w bok dodane do rysowania zakrętu
+# Etap DRIFT: zakręty w lewo i w prawo
+var drifting = false
+var drift_points = 0.0
+var drift_smoke = []
+var _drift_dir = 0
+const DRIFT_START = 16.0 # s od początku dnia w każdym cyklu
+const DRIFT_LENGTH = 18.0
+const DRIFT_CURVE = 0.0011
+const DRIFT_PERIOD = 9.0 # s: pełny zakręt lewo + prawo
+const DRIFT_POINTS_PER_S = 60.0
+const DRIFT_BTC_PER_POINTS = 120.0 # co tyle punktów driftu +1 BTC
 var headlight: SpotLight3D
 var power_label: Label
 const POLICE_COLOR = Color(0.85, 0.87, 0.9) # srebrno-biały radiowóz z niebieskim napisem
@@ -222,6 +238,29 @@ func noise_texture(freq: float, size: int = 256, dark: float = 0.0, light: float
 	return tex
 
 
+# Materiał wyginany w zakręt (patrz shaders/bend.gdshader)
+func bend_material(color: Color, roughness: float = 0.8, metallic: float = 0.0, emission: float = 0.0, tex: Texture2D = null, uv_scale: Vector2 = Vector2.ONE, alpha: bool = false) -> ShaderMaterial:
+	var mat = ShaderMaterial.new()
+	mat.shader = load("res://shaders/bend_alpha.gdshader" if alpha else "res://shaders/bend.gdshader")
+	mat.set_shader_parameter("albedo", color)
+	mat.set_shader_parameter("roughness", roughness)
+	mat.set_shader_parameter("metallic", metallic)
+	mat.set_shader_parameter("emission_energy", emission)
+	mat.set_shader_parameter("uv_scale", uv_scale)
+	if tex:
+		mat.set_shader_parameter("tex", tex)
+	bend_mats.append(mat)
+	return mat
+
+
+# Długi pas (260 m) podzielony na odcinki, żeby dało się go wygiąć
+func strip(size: Vector3) -> BoxMesh:
+	var m = BoxMesh.new()
+	m.size = size
+	m.subdivide_depth = 64
+	return m
+
+
 # Miękki cień pod autem (okrągły gradient) - tańszy niż prawdziwe cienie
 func blob_shadow_mesh() -> MeshInstance3D:
 	var mi = MeshInstance3D.new()
@@ -252,41 +291,36 @@ func setup_road():
 	var road_width = Logic.LANE_WIDTH * Logic.LANE_COUNT + 1.2
 	var paved = road_width + SHOULDER * 2.0
 	# Asfalt z teksturą (ziarno, łaty), przesuwaną razem z jazdą
-	asphalt_mat = StandardMaterial3D.new()
-	asphalt_mat.albedo_texture = noise_texture(0.35, 256, 0.75, 1.0)
-	asphalt_mat.albedo_color = Color(0.25, 0.26, 0.28)
-	asphalt_mat.roughness = 0.88
-	asphalt_mat.uv1_scale = Vector3(paved / 5.0, 260.0 / 5.0, 1)
+	asphalt_mat = bend_material(Color(0.25, 0.26, 0.28), 0.88, 0.0, 0.0, noise_texture(0.35, 256, 0.75, 1.0), Vector2(paved / 5.0, 260.0 / 5.0))
 	var road_plane = PlaneMesh.new()
 	road_plane.size = Vector2(paved, 260)
+	road_plane.subdivide_depth = 80
+	road_plane.subdivide_width = 2
 	add_child(Models.instance(road_plane, asphalt_mat, Vector3(0, 0, -110)))
 	# Trawa za barierami
-	grass_mat = StandardMaterial3D.new()
-	grass_mat.albedo_texture = noise_texture(0.08, 256, 0.55, 1.0)
-	grass_mat.albedo_color = Color(0.32, 0.5, 0.25)
-	grass_mat.roughness = 1.0
-	grass_mat.uv1_scale = Vector3(40.0 / 6.0, 260.0 / 6.0, 1)
+	grass_mat = bend_material(Color(0.32, 0.5, 0.25), 1.0, 0.0, 0.0, noise_texture(0.08, 256, 0.55, 1.0), Vector2(40.0 / 6.0, 260.0 / 6.0))
 	var grass_plane = PlaneMesh.new()
 	grass_plane.size = Vector2(40, 260)
+	grass_plane.subdivide_depth = 64
+	grass_plane.subdivide_width = 4
 	var white = Models.material(Color(0.92, 0.92, 0.9), 0.0, 0.6, 0.3)
+	var white_line = bend_material(Color(0.92, 0.92, 0.9), 0.6, 0.0, 0.3)
 	# Ciemniejsze, wyjeżdżone koleiny na każdym pasie
-	var rut = StandardMaterial3D.new()
-	rut.albedo_color = Color(0.0, 0.0, 0.0, 0.08)
-	rut.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	rut.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var rut = bend_material(Color(0.0, 0.0, 0.0, 0.08), 1.0, 0.0, 0.0, null, Vector2.ONE, true)
+	var rut_mesh = strip(Vector3(0.45, 0.005, 260))
 	for i in range(Logic.LANE_COUNT):
 		for side in [-1, 1]:
-			add_child(Models.instance(Models.box(Vector3(0.45, 0.005, 260)), rut, Vector3(Logic.lane_x(i) + side * 0.8, 0.006, -110)))
-	var rail = Models.material(Color(0.72, 0.74, 0.78), 0.85, 0.3)
+			add_child(Models.instance(rut_mesh, rut, Vector3(Logic.lane_x(i) + side * 0.8, 0.006, -110)))
+	var rail = bend_material(Color(0.72, 0.74, 0.78), 0.3, 0.85)
 	for side in [-1, 1]:
 		var edge = side * road_width * 0.5
 		# Ciągła linia krawędziowa i pas awaryjny
-		add_child(Models.instance(Models.box(Vector3(0.18, 0.02, 260)), white, Vector3(edge - side * 0.35, 0.012, -110)))
+		add_child(Models.instance(strip(Vector3(0.18, 0.02, 260)), white_line, Vector3(edge - side * 0.35, 0.012, -110)))
 		add_child(Models.instance(grass_plane, grass_mat, Vector3(side * (paved * 0.5 + 20.0), -0.03, -110)))
 		# Bariera energochłonna (stalowa taśma) na słupkach
 		var rx = side * (paved * 0.5 + 0.25)
-		add_child(Models.instance(Models.box(Vector3(0.08, 0.34, 260)), rail, Vector3(rx, 0.62, -110)))
-		add_child(Models.instance(Models.box(Vector3(0.05, 0.08, 260)), rail, Vector3(rx + side * 0.03, 0.85, -110)))
+		add_child(Models.instance(strip(Vector3(0.08, 0.34, 260)), rail, Vector3(rx, 0.62, -110)))
+		add_child(Models.instance(strip(Vector3(0.05, 0.08, 260)), rail, Vector3(rx + side * 0.03, 0.85, -110)))
 	var post_mesh = Models.box(Vector3(0.12, 0.8, 0.12))
 	var post_mat = Models.material(Color(0.45, 0.47, 0.5), 0.7, 0.4)
 	var reflector = Models.material(Color(1.0, 0.6, 0.1), 0.0, 0.4, 1.5)
@@ -310,10 +344,10 @@ func setup_road():
 		z0 -= 9.0
 
 	# Neonowe szyny widoczne tylko w hiperprzestrzeni
-	var neon = Models.material(Color(0.2, 0.9, 1.0), 0.0, 0.3, 4.0)
+	var neon = bend_material(Color(0.2, 0.9, 1.0), 0.3, 0.0, 4.0)
 	for i in range(Logic.LANE_COUNT + 1):
 		var x = Logic.lane_x(0) - Logic.LANE_WIDTH * 0.5 + i * Logic.LANE_WIDTH
-		var r = Models.instance(Models.box(Vector3(0.12, 0.06, 260)), neon, Vector3(x, 0.04, -110))
+		var r = Models.instance(strip(Vector3(0.12, 0.06, 260)), neon, Vector3(x, 0.04, -110))
 		r.visible = false
 		add_child(r)
 		space_rails.append(r)
@@ -459,6 +493,16 @@ func setup_lambo():
 	car_light.omni_range = 9.0
 	car_light.light_color = Color(1.0, 0.9, 0.75)
 	lambo.add_child(car_light)
+	# Dym spod tylnych kół w drifcie
+	for side in [-1, 1]:
+		var smoke = make_smoke(22, 0.7, 0.2)
+		smoke.position = Vector3(side * 0.8, 0.15, 1.4)
+		smoke.direction = Vector3(side * 0.6, 0.4, 1)
+		smoke.spread = 25.0
+		smoke.initial_velocity_min = 3.0
+		smoke.initial_velocity_max = 6.0
+		lambo.add_child(smoke)
+		drift_smoke.append(smoke)
 	# Reflektory w nocy oświetlają drogę przed autem
 	headlight = SpotLight3D.new()
 	headlight.position = Vector3(0, 0.9, -2.0)
@@ -631,14 +675,14 @@ func apply_daylight(d: float):
 	car_light.visible = d > 0.05
 	headlight.light_energy = lerpf(0.0, 4.0, d)
 	headlight.visible = d > 0.05
-	asphalt_mat.albedo_color = Color(0.25, 0.26, 0.28).lerp(Color(0.22, 0.22, 0.26), d)
+	var asphalt_color = Color(0.25, 0.26, 0.28).lerp(Color(0.22, 0.22, 0.26), d)
 	if lamp_material:
 		lamp_material.emission_energy_multiplier = lerpf(0.2, 5.0, d)
 	# Kolory miasta: horyzont, trawa, wzgórza
 	var t = town()
 	sky_mat.sky_horizon_color = t["horizon"].lerp(Color(0.1, 0.06, 0.2), d).lerp(Color(1.0, 0.5, 0.25), dusk * 0.6)
 	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
-	grass_mat.albedo_color = t["ground"].lerp(t["ground"] * 0.4, d)
+	var grass_color = t["ground"].lerp(t["ground"] * 0.4, d)
 	hill_mat.albedo_color = t["hills"].lerp(Color(0.04, 0.04, 0.07), d)
 	if space_mix > 0.0:
 		# Kosmos: czarne niebo, ciemna droga, bez słońca
@@ -649,8 +693,10 @@ func apply_daylight(d: float):
 		sky_mat.ground_bottom_color = sky_mat.ground_bottom_color.lerp(Color(0, 0, 0.02), m)
 		sun.light_energy = lerpf(sun.light_energy, 0.35, m)
 		env.fog_light_color = env.fog_light_color.lerp(Color(0.05, 0.0, 0.12), m)
-		asphalt_mat.albedo_color = asphalt_mat.albedo_color.lerp(Color(0.05, 0.05, 0.12), m)
-		grass_mat.albedo_color = grass_mat.albedo_color.lerp(Color(0.0, 0.0, 0.03), m)
+		asphalt_color = asphalt_color.lerp(Color(0.05, 0.05, 0.12), m)
+		grass_color = grass_color.lerp(Color(0.0, 0.0, 0.03), m)
+	asphalt_mat.set_shader_parameter("albedo", asphalt_color)
+	grass_mat.set_shader_parameter("albedo", grass_color)
 
 
 func show_phase_message(text: String, color: Color):
@@ -662,6 +708,13 @@ func show_phase_message(text: String, color: Color):
 # ---------- Pętla gry ----------
 
 func _physics_process(delta):
+	# Logika gry liczy się na prostej drodze; zakręt dokładamy tylko do rysowania
+	unbend_world()
+	_tick(delta)
+	bend_world()
+
+
+func _tick(delta):
 	if hint_label.modulate.a > 0.0:
 		hint_label.modulate.a = maxf(0.0, hint_label.modulate.a - delta * 0.2)
 	if phase_label.modulate.a > 0.0:
@@ -700,8 +753,11 @@ func _physics_process(delta):
 	lambo.ground_speed = game_speed * flow
 	camera.speed_ratio = (game_speed - START_SPEED) / (MAX_SPEED - START_SPEED)
 	effects.set_speed(1.0 if lambo.nitro_left > 0.0 or space_left > 0.0 else camera.speed_ratio)
-	asphalt_mat.uv1_offset.y = fmod(asphalt_mat.uv1_offset.y - road_step / 5.0, 1.0)
-	grass_mat.uv1_offset.y = fmod(grass_mat.uv1_offset.y - road_step / 6.0, 1.0)
+	_uv_road = fmod(_uv_road - road_step / 5.0, 1.0)
+	_uv_grass = fmod(_uv_grass - road_step / 6.0, 1.0)
+	asphalt_mat.set_shader_parameter("uv_offset", Vector2(0, _uv_road))
+	grass_mat.set_shader_parameter("uv_offset", Vector2(0, _uv_grass))
+	update_drift(delta)
 	# Punkty za dystans: 1 pkt co 10 m
 	_distance_acc += road_step
 	if _distance_acc >= 10.0:
@@ -774,6 +830,8 @@ func _physics_process(delta):
 		active.append("NITRO %ds" % ceili(lambo.nitro_left))
 	if chasing:
 		active.append("POŚCIG %ds" % ceili(chase_time_left))
+	if drifting:
+		active.append("DRIFT %d" % roundi(drift_points))
 	power_label.text = "   ".join(active)
 	power_label.visible = not active.is_empty()
 
@@ -854,7 +912,7 @@ func update_police(delta: float, step: float, road_step: float):
 		if speed_camera.position.z > DESPAWN_Z:
 			speed_camera.queue_free()
 			speed_camera = null
-	elif not chasing and police.is_empty() and time_alive >= _next_chase and not lambo.is_flying() and space_left <= 0.0:
+	elif not chasing and police.is_empty() and time_alive >= _next_chase and not lambo.is_flying() and space_left <= 0.0 and not drifting:
 		spawn_speed_camera()
 
 	if police.is_empty():
@@ -1187,10 +1245,10 @@ func spawn_row(z: float):
 		spawn_space_row(z)
 		return
 	var night = Logic.is_night(time_alive)
-	if _jam_rows_left > 0 or (not night and _rows_spawned > 10 and not chasing and rng.randf() < Logic.JAM_CHANCE):
+	if _jam_rows_left > 0 or (not night and _rows_spawned > 10 and not chasing and not drifting and rng.randf() < Logic.JAM_CHANCE):
 		spawn_jam_row(z)
 		return
-	var blocked = Logic.pick_blocked_lanes(rng, Logic.max_blocked(game_speed, night))
+	var blocked = Logic.pick_blocked_lanes(rng, 1 if drifting or is_drift_time() else Logic.max_blocked(game_speed, night))
 	var barrier_lanes = []
 	for lane in blocked:
 		if night:
@@ -1218,6 +1276,90 @@ func spawn_row(z: float):
 			for i in range(4):
 				# Rzadko: złota sztabka na końcu linii monet
 				spawn_coin(lane, z + 4.0 + i * 3.0, 0.7, 5 if big and i == 0 else 1)
+
+
+# ---------- Zakręty i drift ----------
+
+func bend_offset(z: float) -> float:
+	return curve * z * z
+
+
+func unbend_world():
+	for node in _bent:
+		if is_instance_valid(node):
+			node.position.x -= _bent[node]
+			if node.has_meta("bend_rot"):
+				node.rotation.y = 0.0
+	_bent.clear()
+
+
+func bend_world():
+	for m in bend_mats:
+		m.set_shader_parameter("curve", curve)
+	if curve == 0.0:
+		return
+	for item in scenery:
+		_bend_node(item["node"], true)
+	for o in obstacles:
+		_bend_node(o["node"], true)
+	for c in coins:
+		_bend_node(c, false)
+	for p in powerups:
+		_bend_node(p, false)
+	if speed_camera:
+		_bend_node(speed_camera, false)
+
+
+func _bend_node(node: Node3D, turn: bool):
+	var off = bend_offset(node.position.z)
+	node.position.x += off
+	_bent[node] = off
+	if turn:
+		# Auto i drzewa skręcają razem z drogą
+		node.rotation.y = atan(2.0 * curve * node.position.z)
+		node.set_meta("bend_rot", true)
+
+
+func is_drift_time() -> bool:
+	var t = fmod(time_alive, Logic.CYCLE_LENGTH)
+	return t >= DRIFT_START and t < DRIFT_START + DRIFT_LENGTH and space_left <= 0.0
+
+
+# Etap DRIFT: droga wije się w lewo i w prawo, auto jedzie bokiem, punkty za drift
+func update_drift(delta: float):
+	var active = is_drift_time()
+	if active and not drifting:
+		drifting = true
+		drift_points = 0.0
+		show_phase_message("ZAKRĘTY! DRIFT = PUNKTY", Color(1.0, 0.6, 0.2))
+	var target = 0.0
+	if drifting and active:
+		var t = fmod(time_alive, Logic.CYCLE_LENGTH) - DRIFT_START
+		# Płynne wejście i wyjście z zakrętów
+		var envelope = clampf(t / 2.0, 0.0, 1.0) * clampf((DRIFT_LENGTH - t) / 2.0, 0.0, 1.0)
+		target = DRIFT_CURVE * sin(TAU * t / DRIFT_PERIOD) * envelope
+	curve = move_toward(curve, target, DRIFT_CURVE * delta * 1.5)
+	var amount = absf(curve) / DRIFT_CURVE # 0..1: jak mocno w zakręcie
+	lambo.drift_yaw = -signf(curve) * 0.32 * amount if lambo.is_on_ground() else 0.0
+	camera.curve_roll = -curve / DRIFT_CURVE * 0.05
+	var smoking = amount > 0.35 and lambo.is_on_ground()
+	for p in drift_smoke:
+		p.emitting = smoking
+	if smoking:
+		var mult = 1.0 + combo * 0.25
+		drift_points += DRIFT_POINTS_PER_S * amount * mult * delta
+		var dir = signi(int(signf(curve)))
+		if dir != _drift_dir:
+			_drift_dir = dir
+			play_sfx("screech", -10.0, rng.randf_range(0.85, 1.0))
+	if drifting and not active:
+		drifting = false
+		_drift_dir = 0
+		var pts = roundi(drift_points)
+		var btc = floori(drift_points / DRIFT_BTC_PER_POINTS)
+		add_score(pts)
+		coins_collected += btc
+		show_phase_message("DRIFT: %d pkt  +%d BTC" % [pts, btc], Color(1.0, 0.75, 0.3))
 
 
 # Hiperprzestrzeń: jeden wolny pas (z monetami), na dwóch pozostałych neonowe auta.
