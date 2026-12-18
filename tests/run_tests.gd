@@ -451,6 +451,10 @@ func test_game_scene():
 	main._next_chase = 1e9 # pościg sprawdzamy osobno
 	main.toggle_pause()
 	check(main.get_tree().paused and main.pause_panel.visible, "pauza zatrzymuje grę")
+	var psnd = main.find_child("PauseSound", true, false)
+	psnd.pressed.emit()
+	check(AudioServer.is_bus_mute(0) and psnd.text.contains("WYŁ"), "w pauzie da się wyłączyć dźwięk")
+	psnd.pressed.emit()
 	main.toggle_pause()
 	check(not main.get_tree().paused and not main.pause_panel.visible, "wznowienie po pauzie")
 	var lambo = main.lambo

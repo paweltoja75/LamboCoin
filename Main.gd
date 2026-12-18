@@ -979,8 +979,8 @@ func setup_ui():
 	pause_panel.set_anchors_preset(Control.PRESET_CENTER)
 	pause_panel.offset_left = -280
 	pause_panel.offset_right = 280
-	pause_panel.offset_top = -200
-	pause_panel.offset_bottom = 200
+	pause_panel.offset_top = -280
+	pause_panel.offset_bottom = 280
 	pause_panel.add_theme_constant_override("separation", 24)
 	pause_panel.visible = false
 	pause_panel.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -997,6 +997,15 @@ func setup_ui():
 		get_tree().paused = false
 		go_to_garage())
 	pause_panel.add_child(quit_btn)
+	var snd = make_button("", Color(0.25, 0.27, 0.34))
+	snd.name = "PauseSound"
+	snd.text = "DŹWIĘK: " + ("WŁ" if save_data.get("sound", true) else "WYŁ")
+	snd.pressed.connect(func():
+		save_data["sound"] = not save_data.get("sound", true)
+		Progression.apply_sound(save_data)
+		Progression.write_save(save_data, save_path)
+		snd.text = "DŹWIĘK: " + ("WŁ" if save_data["sound"] else "WYŁ"))
+	pause_panel.add_child(snd)
 
 
 # ---------- Dzień / noc ----------
