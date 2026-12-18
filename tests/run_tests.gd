@@ -375,6 +375,13 @@ func test_garage_scene():
 	await process_frame
 	check(garage.btc_label.text.contains("300"), "garaż pokazuje portfel BTC")
 	check(garage.find_child("DriveButton", true, false) != null and garage.find_child("TuningButton", true, false) != null, "w garażu są przyciski JEDŹ i TUNING")
+	garage.toggle_sound()
+	check(AudioServer.is_bus_mute(0) and garage.sound_btn.text.contains("WYŁ"), "przełącznik dźwięku wycisza grę")
+	garage.toggle_sound()
+	check(not AudioServer.is_bus_mute(0), "dźwięk wraca")
+	garage.toggle_quality()
+	check(garage.get_viewport().scaling_3d_scale < 1.0 and garage.quality_btn.text.contains("NISKA"), "niska grafika zmniejsza rozdzielczość 3D")
+	garage.toggle_quality()
 	garage.open_shop()
 	await process_frame
 	check(garage.shop.visible and garage.find_child("Buy_engine", true, false) != null, "sklep z tuningiem się otwiera")
@@ -387,6 +394,40 @@ func test_garage_scene():
 	garage.browse(1)
 	check(garage.browse_key == "iskra_gti" and garage.car_name_label.text.contains("Iskra") and garage.drive_button.text.contains("500"), "strzałka pokazuje następne auto z ceną")
 	check(not garage.drive_or_buy() and garage.data["car"] == Progression.START_CAR, "bez BTC nie da się kupić auta")
+	var md = Progression.new_save()
+	var mr = RandomNumberGenerator.new()
+	Progression.ensure_missions(md, mr)
+	check(md["missions"].size() == 3, "zawsze 3 misje")
+	var first = md["missions"][0]
+	var before_btc = md["btc"]
+	var done = Progression.complete_missions(md, {first["key"]: first["goal"]}, mr)
+	check(done.size() >= 1 and md["btc"] >= before_btc + first["reward"] and md["missions"].size() == 3, "wykonana misja daje BTC i losuje się nowa")
+	md["btc"] = 0
+	Progression.write_save(md, "user://test_missions.cfg")
+	check(Progression.load_save("user://test_missions.cfg")["missions"].size() == 3, "misje są zapisywane")
+	# Nagroda dzienna
+	var dd = Progression.new_save()
+	var r1 = Progression.claim_daily(dd, 1000)
+	check(r1["btc"] == Progression.DAILY_REWARDS[0] and dd["btc"] == r1["btc"], "pierwsza nagroda dzienna")
+	check(Progression.claim_daily(dd, 1000).is_empty(), "nagrodę dzienną odbiera się raz dziennie")
+	var r2 = Progression.claim_daily(dd, 1001)
+	check(r2["streak"] == 2 and r2["btc"] == Progression.DAILY_REWARDS[1], "seria dni rośnie")
+	check(Progression.claim_daily(dd, 1005)["streak"] == 1, "przerwa zeruje serię")
+	for d in range(1006, 1012):
+		Progression.claim_daily(dd, d)
+	check(dd["streak"] == Progression.DAILY_KEY_DAY and dd["keys"] == 1, "7. dzień daje klucz")
+	check(Progression.claim_daily(dd, 1012)["streak"] == 1, "po 7 dniach cykl od nowa")
+	var goal = Progression.next_car_goal(Progression.new_save())
+	check(goal["key"] == "iskra_gti" and goal["missing"] == 500, "cel: najtańsze nieposiadane auto")
+	Progression.write_save(dd, "user://test_missions.cfg")
+	var dl = Progression.load_save("user://test_missions.cfg")
+	check(dl["daily_day"] == 1012 and dl["streak"] == 1, "nagroda dzienna jest zapisywana")
+	check(dl["sound"] == true and dl["quality"] == "high", "domyślnie dźwięk wł. i grafika wysoka")
+	dd["sound"] = false
+	dd["quality"] = "low"
+	Progression.write_save(dd, "user://test_missions.cfg")
+	dl = Progression.load_save("user://test_missions.cfg")
+	check(dl["sound"] == false and dl["quality"] == "low", "ustawienia są zapisywane")
 	var rich = Progression.new_save()
 	rich["btc"] = 200000
 	check(not Progression.choose_car(rich, "molsheim_16") and rich["btc"] == 200000, "hipersamochód wymaga też kluczy")
@@ -401,10 +442,21 @@ func test_garage_scene():
 
 func test_game_scene():
 	var main = load("res://main.tscn").instantiate()
+	if not main.has_method("crash"):
+		check(false, "Main.gd się wczytuje (błąd składni?)")
+		return
 	main.save_path = TEST_SAVE
 	root.add_child(main)
 	await process_frame
 	main._next_chase = 1e9 # pościg sprawdzamy osobno
+	main.toggle_pause()
+	check(main.get_tree().paused and main.pause_panel.visible, "pauza zatrzymuje grę")
+	var psnd = main.find_child("PauseSound", true, false)
+	psnd.pressed.emit()
+	check(AudioServer.is_bus_mute(0) and psnd.text.contains("WYŁ"), "w pauzie da się wyłączyć dźwięk")
+	psnd.pressed.emit()
+	main.toggle_pause()
+	check(not main.get_tree().paused and not main.pause_panel.visible, "wznowienie po pauzie")
 	var lambo = main.lambo
 	check(lambo != null and lambo.lane == 1, "Lambo startuje na środkowym pasie")
 
@@ -486,10 +538,13 @@ func test_game_scene():
 		await physics_frame
 	check(main.is_game_over, "wjechanie w auto kończy grę")
 	check(main.game_over_label.visible, "pokazuje się ekran REKT")
+	check(main.go_title.text == "REKT!" and main.go_score.text == str(main.score) and main.go_tip.text.begins_with("Wskazówka"), "karta wyniku: tytuł, wynik, wskazówka")
+	check(main.go_goal.text.contains("brakuje") or main.go_goal.text.contains("Stać"), "karta wyniku pokazuje cel: następne auto")
 	check(not lambo.controls_enabled, "po wypadku sterowanie jest wyłączone")
 	check(main.game_over_panel.visible and main.find_child("GarageButton", true, false) != null, "po wypadku: przyciski JESZCZE RAZ i GARAŻ")
+	check(main.find_child("PauseButton", true, false) != null and main.speed_label.text.contains("km/h"), "HUD: pauza i prędkościomierz")
 	var saved = Progression.load_save(TEST_SAVE)
-	check(saved["btc"] == 90 + main.btc_earned and main.btc_earned >= 1, "zebrane BTC trafiają do garażu")
+	check(saved["btc"] == 90 + main.btc_earned + main.mission_bonus and main.btc_earned >= 1, "zebrane BTC trafiają do garażu")
 	main.queue_free()
 
 
@@ -562,6 +617,63 @@ func test_powerups_and_police(main):
 	for i in range(30):
 		await physics_frame
 	check(not main.is_game_over and main.score >= score_before + 100, "nitro taranuje auta (+100 pkt)")
+	lambo.nitro_left = 0.0
+	clear_road(main)
+
+	# Roboty drogowe: pachołki tylko na jednym pasie, zawsze jest wolny pas
+	main._works_rows_left = 0
+	main.spawn_roadworks_row(-120.0)
+	var cone_lanes = {}
+	var all_lanes = {}
+	for o in main.obstacles:
+		all_lanes[o["lane"]] = true
+		if o["kind"] == "cone":
+			cone_lanes[o["lane"]] = true
+	check(cone_lanes.size() == 1 and all_lanes.size() <= 2 and main._works_rows_left == Logic.ROADWORKS_ROWS - 1, "roboty drogowe zamykają jeden pas, zostaje wolny")
+	clear_road(main)
+	main._works_rows_left = 0
+
+	# Bramki: przejazd przez otwartą daje BTC, dwa pasy zamknięte szlabanem
+	main.spawn_toll_row(-30.0)
+	var gate = null
+	var arms = 0
+	for o in main.obstacles:
+		if o["kind"] == "toll_gate":
+			gate = o
+		elif o["kind"] == "barrier":
+			arms += 1
+	check(gate != null and arms == 2, "bramki: jedna otwarta, dwie zamknięte")
+	for o in main.obstacles.duplicate():
+		if o["kind"] == "barrier":
+			o["node"].queue_free()
+			main.obstacles.erase(o)
+	lambo.lane = gate["lane"]
+	lambo.position.x = Logic.lane_x(gate["lane"])
+	var toll_before = main.coins_collected
+	for i in range(90):
+		await physics_frame
+	check(not main.is_game_over and main.coins_collected == toll_before + Logic.TOLL_REWARD and main.tolls_passed == 1, "przejazd przez otwartą bramkę daje BTC")
+	clear_road(main)
+
+	# Pieszy przechodzi w poprzek; z nitro odskakuje zamiast wypadku
+	var walker = main.spawn_static("person", 0, -60.0, main.make_person(), Logic.PERSON_SIZE)
+	walker["dir"] = 1
+	walker["state"] = "cross"
+	walker["phase"] = 0.0
+	var x0 = walker["node"].position.x
+	for i in range(10):
+		await physics_frame
+	check(walker["node"].position.x > x0, "pieszy idzie w poprzek drogi")
+	clear_road(main)
+	var jogger = main.spawn_static("person", lambo.lane, -8.0, main.make_person(), Logic.PERSON_SIZE)
+	jogger["dir"] = 1
+	jogger["state"] = "cross"
+	jogger["phase"] = 0.0
+	jogger["node"].position.x = lambo.position.x
+	lambo.nitro_left = 2.0
+	for i in range(30):
+		await physics_frame
+	check(not main.is_game_over and jogger["state"] == "dodge", "z nitro pieszy odskakuje, bez wypadku")
 	lambo.nitro_left = 0.0
 	clear_road(main)
 

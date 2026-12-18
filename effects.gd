@@ -121,18 +121,26 @@ func _burst(amount: int, lifetime: float, color: Color, size: float, speed: floa
 	p.initial_velocity_min = speed * 0.5
 	p.initial_velocity_max = speed
 	p.gravity = Vector3(0, -6, 0)
-	var mesh = SphereMesh.new()
-	mesh.radius = size
-	mesh.height = size * 2.0
-	mesh.radial_segments = 6
-	mesh.rings = 3
 	var mat = StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.albedo_color = color
 	if color.a < 1.0:
+		# Dym: miękki obłok zwrócony do kamery zamiast kanciastej kuli
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mesh.material = mat
-	p.mesh = mesh
+		mat.albedo_texture = _soft_texture()
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		var quad = QuadMesh.new()
+		quad.size = Vector2.ONE * size * 3.0
+		quad.material = mat
+		p.mesh = quad
+	else:
+		var mesh = SphereMesh.new()
+		mesh.radius = size
+		mesh.height = size * 2.0
+		mesh.radial_segments = 6
+		mesh.rings = 3
+		mesh.material = mat
+		p.mesh = mesh
 	var curve = Curve.new()
 	curve.add_point(Vector2(0, 1.0))
 	curve.add_point(Vector2(1, 0.0 if color.a >= 1.0 else 1.6))
@@ -168,3 +176,18 @@ func _make_speed_lines() -> CPUParticles3D:
 	add_child(_speed_holder)
 	_speed_holder.add_child(p)
 	return p
+
+
+func _soft_texture() -> GradientTexture2D:
+	var g = Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1))
+	g.set_color(1, Color(1, 1, 1, 0))
+	g.add_point(0.45, Color(1, 1, 1, 0.55))
+	var tex = GradientTexture2D.new()
+	tex.gradient = g
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(1.0, 0.5)
+	tex.width = 64
+	tex.height = 64
+	return tex

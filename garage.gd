@@ -22,6 +22,9 @@ var shop_btc_label: Label
 var drive_button: Button
 var car_name_label: Label
 var keys_label: Label
+var missions_label: Label
+var sound_btn: Button
+var quality_btn: Button
 var class_badge: Label
 var status_label: Label
 var stat_bars: Dictionary
@@ -32,10 +35,31 @@ var browse_key: String
 
 func _ready():
 	data = Progression.load_save(save_path)
+	Progression.apply_sound(data)
+	Progression.apply_quality(data, get_viewport())
 	browse_key = data["car"]
+	# Odbicia w lakierze w salonie: ciemny sufit, jasne pasy światła, czarna podłoga
+	CarModels.set_environment(Color(0.3, 0.32, 0.38), Color(1.0, 1.0, 1.0), Color(0.02, 0.02, 0.03))
 	build_showroom()
+	# Muzyka w salonie
+	if ResourceLoader.exists("res://assets/sounds/music.wav"):
+		var st = load("res://assets/sounds/music.wav").duplicate() as AudioStreamWAV
+		st.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		st.loop_end = st.data.size() / 2
+		var player = AudioStreamPlayer.new()
+		player.stream = st
+		player.volume_db = -14.0
+		add_child(player)
+		player.play()
 	build_ui()
 	refresh()
+	# Nagroda dzienna tylko dla prawdziwego zapisu (testy mają własny plik)
+	if save_path == Progression.SAVE_PATH:
+		var r = Progression.claim_daily(data, Progression.today())
+		if not r.is_empty():
+			Progression.write_save(data, save_path)
+			show_daily(r)
+			refresh()
 
 
 # ---------- Salon 3D ----------
@@ -65,6 +89,7 @@ func build_showroom():
 	logo.outline_size = 20
 	logo.modulate = Color(1.0, 0.8, 0.1)
 	logo.position = Vector3(0, 4.3, -6.8)
+	logo.visible = false # logo jest w górnym pasku, tu zasłaniałoby misje
 	add_child(logo)
 
 	# Obrotowa platforma ze świecącą krawędzią
@@ -154,6 +179,29 @@ func build_ui():
 	best_label = label("", 24, Color(0.75, 0.75, 0.8))
 	best_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	wallet.add_child(best_label)
+
+	# Misje pod górnym paskiem
+	missions_label = label("", 22, Color(0.9, 0.9, 0.95))
+	missions_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	missions_label.offset_left = 30
+	missions_label.offset_right = -30
+	missions_label.offset_top = 200
+	missions_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	menu.add_child(missions_label)
+
+	# Ustawienia: dźwięk i jakość grafiki (małe przełączniki pod misjami)
+	var toggles = HBoxContainer.new()
+	toggles.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	toggles.offset_left = 110
+	toggles.offset_right = -110
+	toggles.offset_top = 340
+	toggles.alignment = BoxContainer.ALIGNMENT_CENTER
+	toggles.add_theme_constant_override("separation", 10)
+	menu.add_child(toggles)
+	sound_btn = small_toggle("SoundToggle", toggle_sound)
+	toggles.add_child(sound_btn)
+	quality_btn = small_toggle("QualityToggle", toggle_quality)
+	toggles.add_child(quality_btn)
 
 	# Karta auta: klasa, nazwa, paski parametrów, pozycja na liście
 	var card = PanelContainer.new()
@@ -294,6 +342,14 @@ func refresh():
 	var owned = data["owned_cars"].has(browse_key)
 	var idx = Progression.CAR_ORDER.find(browse_key)
 	keys_label.text = "KLUCZE: %d" % data["keys"]
+	var mrng = RandomNumberGenerator.new()
+	Progression.ensure_missions(data, mrng)
+	var lines = "MISJE:"
+	for m in data["missions"]:
+		lines += "\n• %s  (₿ %d)" % [Progression.mission_text(m), m["reward"]]
+	missions_label.text = lines
+	sound_btn.text = "DŹWIĘK: " + ("WŁ" if data["sound"] else "WYŁ")
+	quality_btn.text = "GRAFIKA: " + ("WYSOKA" if data["quality"] == "high" else "NISKA")
 	car_name_label.text = info["name"]
 	class_badge.text = info["class"]
 	class_badge.get_parent().add_theme_stylebox_override("panel", panel_style(CLASS_COLORS[info["class"]], 0))
@@ -478,3 +534,82 @@ func panel_style(color: Color, border: int = 0, border_color: Color = Color.WHIT
 		s.set_border_width_all(border)
 		s.border_color = border_color
 	return s
+
+
+# Okienko nagrody dziennej: 7 kafelków dni, bieżący podświetlony.
+func show_daily(r: Dictionary):
+	var dim = ColorRect.new()
+	dim.name = "DailyPopup"
+	dim.color = Color(0, 0, 0, 0.6)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	menu.get_parent().add_child(dim)
+	var panel = PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", panel_style(Color(0.08, 0.09, 0.13, 0.97), 3, Color(1.0, 0.75, 0.15)))
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.offset_left = -330
+	panel.offset_right = 330
+	panel.offset_top = -260
+	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	dim.add_child(panel)
+	var box = VBoxContainer.new()
+	box.add_theme_constant_override("separation", 18)
+	panel.add_child(box)
+	var title = label("NAGRODA DZIENNA", 40, Color(1.0, 0.8, 0.2))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(title)
+	var sub = label("Dzień %d z rzędu" % r["streak"], 24, Color(0.85, 0.85, 0.9))
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(sub)
+	var row = HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 8)
+	box.add_child(row)
+	for i in range(Progression.DAILY_REWARDS.size()):
+		var day = i + 1
+		var tile = PanelContainer.new()
+		var col = Color(1.0, 0.7, 0.1) if day == r["streak"] else (Color(0.2, 0.45, 0.25) if day < r["streak"] else Color(0.18, 0.18, 0.24))
+		tile.add_theme_stylebox_override("panel", panel_style(col, 0))
+		tile.custom_minimum_size = Vector2(76, 100)
+		var t = label("D%d\n%d%s" % [day, Progression.DAILY_REWARDS[i], "\n+KLUCZ" if day == Progression.DAILY_KEY_DAY else ""], 18,
+			Color(0.05, 0.05, 0.05) if day == r["streak"] else Color.WHITE)
+		t.add_theme_constant_override("outline_size", 0)
+		t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		t.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		tile.add_child(t)
+		row.add_child(tile)
+	var got = "+ ₿ %d BTC" % r["btc"] + ("   + 1 KLUCZ" if r["keys"] > 0 else "")
+	var g = label(got, 34, Color.WHITE)
+	g.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(g)
+	var ok = big_button("ODBIERZ", Color(0.2, 0.62, 0.12))
+	ok.name = "DailyClaim"
+	ok.custom_minimum_size.y = 90
+	ok.pressed.connect(dim.queue_free)
+	box.add_child(ok)
+
+
+func small_toggle(node_name: String, callback: Callable) -> Button:
+	var b = Button.new()
+	b.name = node_name
+	b.custom_minimum_size = Vector2(0, 56)
+	b.add_theme_font_size_override("font_size", 18)
+	b.add_theme_stylebox_override("normal", panel_style(Color(0.14, 0.15, 0.2, 0.9), 1, Color(0.4, 0.4, 0.5)))
+	b.add_theme_stylebox_override("hover", panel_style(Color(0.2, 0.21, 0.27, 0.9), 1, Color(0.5, 0.5, 0.6)))
+	b.add_theme_stylebox_override("pressed", panel_style(Color(0.1, 0.1, 0.14, 0.9), 1, Color(0.4, 0.4, 0.5)))
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	b.pressed.connect(callback)
+	return b
+
+
+func toggle_sound():
+	data["sound"] = not data["sound"]
+	Progression.apply_sound(data)
+	Progression.write_save(data, save_path)
+	refresh()
+
+
+func toggle_quality():
+	data["quality"] = "low" if data["quality"] == "high" else "high"
+	Progression.apply_quality(data, get_viewport())
+	Progression.write_save(data, save_path)
+	refresh()

@@ -48,28 +48,28 @@ CARS = {
     "stuttgart_9": dict(name="Stuttgart 9", L=4.52, W=1.85, H=1.30, wb=2.45, r=0.34, clear=0.12,
                         nose=0.58, hood=0.72, belt=0.86, tail=0.86, rw0=0.08, roof0=0.36, roof1=0.58, ws0=0.72,
                         gh=0.70, front_axle=0.80, rim=5, exhaust=2, spoiler=True, paint=(0.92, 0.92, 0.93)),
-    "toro_verde": dict(name="Toro Verde", L=4.52, W=1.93, H=1.17, wb=2.62, r=0.34, clear=0.11,
+    "toro_verde": dict(valley=0.04, fender=0.9, name="Toro Verde", L=4.52, W=1.93, H=1.17, wb=2.62, r=0.34, clear=0.11,
                        nose=0.42, hood=0.66, belt=0.80, tail=0.88, rw0=0.18, roof0=0.40, roof1=0.56, ws0=0.74,
                        gh=0.64, front_axle=0.80, rim=10, exhaust=2, side_intake=True, spoiler=True,
                        paint=(0.18, 0.80, 0.10)),
-    "cavallo_rosso": dict(name="Cavallo Rosso", L=4.61, W=1.98, H=1.21, wb=2.65, r=0.34, clear=0.11,
-                          nose=0.45, hood=0.68, belt=0.82, tail=0.90, rw0=0.20, roof0=0.40, roof1=0.57, ws0=0.73,
+    "cavallo_rosso": dict(valley=0.09, fender=1.0, name="Cavallo Rosso", L=4.61, W=1.98, H=1.21, wb=2.65, r=0.34, clear=0.11,
+                          nose=0.50, hood=0.68, belt=0.82, tail=0.90, rw0=0.16, roof0=0.32, roof1=0.48, ws0=0.64,
                           gh=0.64, front_axle=0.80, rim=5, exhaust=3, side_intake=True, spoiler=True,
                           paint=(0.80, 0.03, 0.03)),
-    "woking_sport": dict(name="Woking Sport", L=4.54, W=1.93, H=1.19, wb=2.67, r=0.34, clear=0.11,
-                         nose=0.44, hood=0.64, belt=0.80, tail=0.88, rw0=0.18, roof0=0.42, roof1=0.58, ws0=0.75,
+    "woking_sport": dict(valley=0.025, fender=0.5, name="Woking Sport", L=4.54, W=1.93, H=1.19, wb=2.67, r=0.34, clear=0.11,
+                         nose=0.40, hood=0.64, belt=0.80, tail=0.84, rw0=0.24, roof0=0.46, roof1=0.64, ws0=0.82,
                          gh=0.62, front_axle=0.80, rim=10, exhaust=2, side_intake=True, wing=True,
                          paint=(1.0, 0.42, 0.02)),
-    "spektr": dict(name="Spektr", L=4.61, W=2.03, H=1.21, wb=2.70, r=0.35, clear=0.10,
-                   nose=0.42, hood=0.64, belt=0.80, tail=0.90, rw0=0.20, roof0=0.40, roof1=0.56, ws0=0.74,
+    "spektr": dict(valley=0.02, fender=0.4, name="Spektr", L=4.61, W=2.03, H=1.21, wb=2.70, r=0.35, clear=0.10,
+                   nose=0.36, hood=0.58, belt=0.86, tail=0.98, rw0=0.20, roof0=0.40, roof1=0.56, ws0=0.78,
                    gh=0.62, front_axle=0.80, rim=10, exhaust=1, side_intake=True, wing=True,
                    paint=(0.92, 0.93, 0.95)),
-    "vento": dict(name="Vento", L=4.60, W=2.04, H=1.17, wb=2.80, r=0.35, clear=0.10,
-                  nose=0.42, hood=0.62, belt=0.78, tail=0.86, rw0=0.24, roof0=0.40, roof1=0.58, ws0=0.72,
+    "vento": dict(valley=0.03, fender=0.7, name="Vento", L=4.60, W=2.04, H=1.10, wb=2.80, r=0.35, clear=0.10,
+                  nose=0.36, hood=0.58, belt=0.74, tail=0.82, rw0=0.24, roof0=0.40, roof1=0.58, ws0=0.72,
                   gh=0.58, front_axle=0.80, rim=10, exhaust=4, side_intake=True, spoiler=True,
                   paint=(0.10, 0.12, 0.16)),
-    "molsheim_16": dict(name="Molsheim 16", L=4.54, W=2.04, H=1.21, wb=2.71, r=0.36, clear=0.11,
-                        nose=0.50, hood=0.70, belt=0.82, tail=0.92, rw0=0.20, roof0=0.40, roof1=0.58, ws0=0.74,
+    "molsheim_16": dict(valley=0.11, fender=1.0, name="Molsheim 16", L=4.54, W=2.04, H=1.25, wb=2.71, r=0.36, clear=0.11,
+                        nose=0.58, hood=0.76, belt=0.86, tail=0.96, rw0=0.20, roof0=0.36, roof1=0.60, ws0=0.74,
                         gh=0.62, front_axle=0.80, rim=10, exhaust=4, side_intake=True, spoiler=True,
                         paint=(0.05, 0.15, 0.55)),
 }
@@ -197,13 +197,14 @@ def fender_top(spec, t):
     """Wysokość błotnika nad kołem: błotniki wystają ponad maskę jak w supersamochodach."""
     fa = spec["front_axle"]
     ra = fa - spec["wb"] / spec["L"]
-    reach = spec["r"] * 1.7 / spec["L"]
-    need = spec["r"] * 2.1 + 0.12
+    # Szerszy, łagodny garb (kosinus) zamiast ostrego guza; "fender" = jak mocno wystaje
+    reach = spec["r"] * 2.4 / spec["L"]
+    need = spec["r"] * 2.0 + 0.06 * spec.get("fender", 0.8)
     bump = 0.0
     for a in (fa, ra):
         d = abs(t - a) / reach
         if d < 1.0:
-            bump = max(bump, need * (1.0 - smooth(d) ** 2))
+            bump = max(bump, need * (0.5 + 0.5 * math.cos(math.pi * d)) ** 0.6)
     return bump
 
 
@@ -222,11 +223,13 @@ def profile(spec, t):
         (gw * 0.88, belt + cab * 0.74),
         (gw * 0.55, top),
     ]
+    # Maska: środek najwyżej o "valley" niżej niż błotniki (bez głębokiej doliny między nimi)
+    htop = max(top, shoulder - spec.get("valley", 0.05))
     hood_pts = [
         (w * 0.82, shoulder - 0.015),
-        (w * 0.66, lerp(shoulder, top, 0.55)),
-        (w * 0.45, lerp(shoulder, top, 0.88)),
-        (w * 0.22, top),
+        (w * 0.66, lerp(shoulder, htop, 0.6)),
+        (w * 0.45, lerp(shoulder, htop, 0.92)),
+        (w * 0.22, htop),
     ]
     mid = [(lerp(hx, cx, k), lerp(hz, cz, k)) for (hx, hz), (cx, cz) in zip(hood_pts, cabin_pts)]
     return [
@@ -237,7 +240,7 @@ def profile(spec, t):
         (w, b + rise * 0.72),
         (w * 0.985, shoulder - 0.03),
         (w * 0.93, shoulder),
-    ] + mid + [(0.0, top)]
+    ] + mid + [(0.0, lerp(htop, top, k))]
 
 
 GLASS_SIDE = (8,)       # segment 8-9: szyba boczna

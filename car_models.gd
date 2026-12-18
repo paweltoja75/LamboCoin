@@ -13,6 +13,9 @@ const WHEEL_NAMES = ["Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"]
 static var _scenes = {}
 static var _paints = {}
 static var _brake_on: StandardMaterial3D
+const PAINT_SHADER = preload("res://shaders/car_paint.gdshader")
+# Ostatnie kolory otoczenia dla odbić w lakierze (nowe auta dostają te same)
+static var _env = [Color(0.45, 0.62, 0.92), Color(1.0, 0.97, 0.9), Color(0.05, 0.05, 0.06)]
 
 
 static func path(key: String) -> String:
@@ -58,19 +61,44 @@ static func paint(car: Node3D, color: Color):
 				mi.set_surface_override_material(s, paint_material(mat, color))
 
 
-static func paint_material(base: Material, color: Color) -> Material:
+static func paint_material(_base: Material, color: Color) -> Material:
 	var key = color.to_html()
 	if not _paints.has(key):
-		var mat = base.duplicate() as StandardMaterial3D
-		mat.albedo_color = color
-		mat.metallic = 0.6
-		mat.roughness = 0.3
-		# Lakier z lakierem bezbarwnym: ostre odbicia na wierzchu
-		mat.clearcoat_enabled = true
-		mat.clearcoat = 0.8
-		mat.clearcoat_roughness = 0.08
+		var mat = ShaderMaterial.new()
+		mat.shader = PAINT_SHADER
+		mat.resource_name = "Paint"
+		mat.set_shader_parameter("paint_color", color)
+		_apply_env(mat)
 		_paints[key] = mat
 	return _paints[key]
+
+
+# Ustawia kolory odbić we wszystkich lakierach (dzień / noc / kosmos / salon).
+static func set_environment(sky: Color, horizon: Color, ground: Color):
+	_env = [sky, horizon, ground]
+	for mat in _paints.values():
+		_apply_env(mat)
+
+
+static func _apply_env(mat: ShaderMaterial):
+	mat.set_shader_parameter("sky_color", _env[0])
+	mat.set_shader_parameter("horizon_color", _env[1])
+	mat.set_shader_parameter("ground_color", _env[2])
+
+
+# Auta w ruchu: drobne części znikają z daleka (mniej wywołań rysowania na telefonie).
+# Z daleka i tak mają po kilka pikseli. Odległość liczona od kamery.
+const LOD_DETAIL = 45.0
+const LOD_WHEELS = 75.0
+
+static func add_lod(car: Node3D):
+	for c in car.find_children("*", "MeshInstance3D", true, false):
+		var mi = c as MeshInstance3D
+		var n = str(mi.name)
+		if n.begins_with("Wheel"):
+			mi.visibility_range_end = LOD_WHEELS
+		elif n in ["Aero", "Chrome", "Plate", "Trim", "Blinker_L", "Blinker_R"]:
+			mi.visibility_range_end = LOD_DETAIL
 
 
 static func wheels(car: Node3D) -> Array:
