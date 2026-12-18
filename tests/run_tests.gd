@@ -405,6 +405,10 @@ func test_game_scene():
 	root.add_child(main)
 	await process_frame
 	main._next_chase = 1e9 # pościg sprawdzamy osobno
+	main.toggle_pause()
+	check(main.get_tree().paused and main.pause_panel.visible, "pauza zatrzymuje grę")
+	main.toggle_pause()
+	check(not main.get_tree().paused and not main.pause_panel.visible, "wznowienie po pauzie")
 	var lambo = main.lambo
 	check(lambo != null and lambo.lane == 1, "Lambo startuje na środkowym pasie")
 
@@ -488,6 +492,7 @@ func test_game_scene():
 	check(main.game_over_label.visible, "pokazuje się ekran REKT")
 	check(not lambo.controls_enabled, "po wypadku sterowanie jest wyłączone")
 	check(main.game_over_panel.visible and main.find_child("GarageButton", true, false) != null, "po wypadku: przyciski JESZCZE RAZ i GARAŻ")
+	check(main.find_child("PauseButton", true, false) != null and main.speed_label.text.contains("km/h"), "HUD: pauza i prędkościomierz")
 	var saved = Progression.load_save(TEST_SAVE)
 	check(saved["btc"] == 90 + main.btc_earned and main.btc_earned >= 1, "zebrane BTC trafiają do garażu")
 	main.queue_free()

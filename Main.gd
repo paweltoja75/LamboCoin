@@ -129,6 +129,9 @@ var lamp_material: StandardMaterial3D
 var car_light: OmniLight3D # w nocy oświetla Lambo jak latarnie
 
 var score_label: Label
+var speed_label: Label
+var damage_label: Label
+var pause_panel: Control
 var stats_label: Label
 var flight_label: Label
 var hint_label: Label
@@ -669,6 +672,7 @@ func setup_camera():
 
 func setup_ui():
 	var ui = CanvasLayer.new()
+	ui.process_mode = Node.PROCESS_MODE_ALWAYS # przyciski pauzy działają w czasie pauzy
 	add_child(ui)
 	# Kontener na cały ekran: etykiety trzymają się rogów na każdym telefonie
 	var hud = Control.new()
@@ -676,25 +680,68 @@ func setup_ui():
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(hud)
 
-	score_label = make_label(44)
+	# Panel wyniku: ciemne tło pod liczbami, żeby były czytelne na jasnym niebie
+	var score_panel = PanelContainer.new()
+	score_panel.position = Vector2(18, 18)
+	var sp = StyleBoxFlat.new()
+	sp.bg_color = Color(0.02, 0.03, 0.05, 0.55)
+	sp.set_corner_radius_all(18)
+	sp.content_margin_left = 18
+	sp.content_margin_right = 18
+	sp.content_margin_top = 8
+	sp.content_margin_bottom = 8
+	score_panel.add_theme_stylebox_override("panel", sp)
+	score_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(score_panel)
+	var score_box = VBoxContainer.new()
+	score_panel.add_child(score_box)
+	score_label = make_label(40)
 	score_label.text = "BTC SCORE: 0"
-	score_label.position = Vector2(30, 20)
-	hud.add_child(score_label)
-
-	stats_label = make_label(28)
-	stats_label.position = Vector2(30, 76)
-	hud.add_child(stats_label)
+	score_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.2))
+	score_box.add_child(score_label)
+	stats_label = make_label(24)
+	score_box.add_child(stats_label)
+	# Prędkościomierz w prawym dolnym rogu
+	speed_label = make_label(64)
+	speed_label.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	speed_label.offset_left = -300
+	speed_label.offset_top = -150
+	speed_label.offset_right = -30
+	speed_label.offset_bottom = -40
+	speed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	speed_label.add_theme_constant_override("outline_size", 12)
+	hud.add_child(speed_label)
+	# Stan auta (otarcia)
+	damage_label = make_label(28)
+	damage_label.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	damage_label.offset_left = 30
+	damage_label.offset_top = -100
+	damage_label.offset_bottom = -50
+	damage_label.offset_right = 400
+	hud.add_child(damage_label)
+	# Pauza
+	var pause_btn = make_button("II", Color(0.02, 0.03, 0.05, 0.55))
+	pause_btn.name = "PauseButton"
+	pause_btn.custom_minimum_size = Vector2(96, 96)
+	pause_btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	pause_btn.offset_left = -116
+	pause_btn.offset_right = -20
+	pause_btn.offset_top = 20
+	pause_btn.offset_bottom = 116
+	pause_btn.add_theme_font_size_override("font_size", 40)
+	pause_btn.pressed.connect(toggle_pause)
+	hud.add_child(pause_btn)
 	update_stats()
 
 	flight_label = make_label(36)
 	flight_label.add_theme_color_override("font_color", Color(0.5, 0.95, 1.0))
-	flight_label.position = Vector2(30, 118)
+	flight_label.position = Vector2(30, 150)
 	flight_label.visible = false
 	hud.add_child(flight_label)
 
 	power_label = make_label(30)
 	power_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.3))
-	power_label.position = Vector2(30, 160)
+	power_label.position = Vector2(30, 195)
 	power_label.visible = false
 	hud.add_child(power_label)
 
@@ -747,6 +794,30 @@ func setup_ui():
 	garage.name = "GarageButton"
 	garage.pressed.connect(go_to_garage)
 	game_over_panel.add_child(garage)
+
+	# Menu pauzy
+	pause_panel = VBoxContainer.new()
+	pause_panel.set_anchors_preset(Control.PRESET_CENTER)
+	pause_panel.offset_left = -280
+	pause_panel.offset_right = 280
+	pause_panel.offset_top = -200
+	pause_panel.offset_bottom = 200
+	pause_panel.add_theme_constant_override("separation", 24)
+	pause_panel.visible = false
+	pause_panel.process_mode = Node.PROCESS_MODE_ALWAYS
+	hud.add_child(pause_panel)
+	var pl = make_label(56)
+	pl.text = "PAUZA"
+	pl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pause_panel.add_child(pl)
+	var resume = make_button("GRAJ DALEJ", Color(0.1, 0.75, 0.25))
+	resume.pressed.connect(toggle_pause)
+	pause_panel.add_child(resume)
+	var quit_btn = make_button("GARAŻ", Color(0.95, 0.55, 0.05))
+	quit_btn.pressed.connect(func():
+		get_tree().paused = false
+		go_to_garage())
+	pause_panel.add_child(quit_btn)
 
 
 # ---------- Dzień / noc ----------
@@ -1387,6 +1458,21 @@ func _unhandled_input(event):
 		restart()
 
 
+func toggle_pause():
+	if is_game_over:
+		return
+	var p = not get_tree().paused
+	get_tree().paused = p
+	pause_panel.visible = p
+	game_over_panel.get_parent().get_node("Dim").visible = p
+
+
+func _notification(what):
+	# Wyjście z aplikacji na telefonie = pauza
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and not is_game_over and pause_panel and not get_tree().paused:
+		toggle_pause()
+
+
 func restart():
 	get_tree().reload_current_scene()
 
@@ -1982,7 +2068,9 @@ func crash(hit: Dictionary = {}):
 
 func update_stats():
 	if stats_label:
-		stats_label.text = "Wyprzedzone: %d    %d km/h" % [overtaken, roundi(game_speed * 3.6 * ROAD_FLOW)]
+		stats_label.text = "Wyprzedzone: %d   Combo x%d" % [overtaken, maxi(combo, 1)]
+		speed_label.text = "%d km/h" % roundi(game_speed * 3.6 * ROAD_FLOW)
+		damage_label.text = "AUTO  " + "■".repeat(Logic.MAX_DAMAGE - damage) + "□".repeat(damage) if damage > 0 else ""
 
 
 # ---------- Pomocnicze ----------
