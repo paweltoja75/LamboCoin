@@ -79,7 +79,7 @@ STATIONS = 80
 
 # ---------- Materiały ----------
 
-def make_material(name, color, metallic=0.0, roughness=0.5, emission=None, coat=0.0, alpha=1.0):
+def make_material(name, color, metallic=0.0, roughness=0.5, emission=None, coat=0.0, alpha=1.0, strength=4.0):
     mat = bpy.data.materials.get(name)
     if mat:
         return mat
@@ -94,7 +94,7 @@ def make_material(name, color, metallic=0.0, roughness=0.5, emission=None, coat=
         bsdf.inputs["Coat Roughness"].default_value = 0.03
     if emission:
         bsdf.inputs["Emission Color"].default_value = (*emission, 1.0)
-        bsdf.inputs["Emission Strength"].default_value = 4.0
+        bsdf.inputs["Emission Strength"].default_value = strength
     if alpha < 1.0:
         bsdf.inputs["Alpha"].default_value = alpha
         mat.surface_render_method = "BLENDED"
@@ -111,9 +111,9 @@ def materials(paint):
         "Rim": make_material("Rim", (0.62, 0.63, 0.66), metallic=1.0, roughness=0.25),
         "Rubber": make_material("Rubber", (0.025, 0.025, 0.027), roughness=0.9),
         "Caliper": make_material("Caliper", (0.85, 0.65, 0.05), roughness=0.4),
-        "HeadLight": make_material("HeadLight", (0.9, 0.92, 1.0), roughness=0.1, emission=(0.9, 0.95, 1.0)),
-        "BrakeLight": make_material("BrakeLight", (0.6, 0.02, 0.02), roughness=0.2, emission=(1.0, 0.05, 0.03)),
-        "Blinker": make_material("Blinker", (0.9, 0.45, 0.02), roughness=0.2, emission=(1.0, 0.5, 0.0)),
+        "HeadLight": make_material("HeadLight", (0.9, 0.92, 1.0), roughness=0.1, emission=(0.9, 0.95, 1.0), strength=2.5),
+        "BrakeLight": make_material("BrakeLight", (0.6, 0.02, 0.02), roughness=0.2, emission=(1.0, 0.02, 0.01), strength=1.2),
+        "Blinker": make_material("Blinker", (0.9, 0.45, 0.02), roughness=0.2, emission=(1.0, 0.45, 0.0), strength=2.0),
     }
 
 

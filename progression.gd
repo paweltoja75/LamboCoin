@@ -35,6 +35,28 @@ const COLORS = {
 }
 const COLOR_ORDER = ["green", "orange", "yellow", "black", "white", "purple", "blue"]
 
+# Drabinka aut (modele z assets/cars). Od taniego hatchbacka do hipersamochodów.
+# mult = mnożnik BTC z monet, lane = szybsza zmiana pasa, hp = moc do pokazania w garażu.
+const CARS = {
+	"pchelka": {"name": "Pchełka", "class": "D", "cost": 0, "mult": 1.0, "lane": 0.0, "hp": 75},
+	"iskra_gti": {"name": "Iskra GTi", "class": "D", "cost": 500, "mult": 1.1, "lane": 0.03, "hp": 245},
+	"sedan_rs": {"name": "Sedan RS", "class": "C", "cost": 2000, "mult": 1.2, "lane": 0.05, "hp": 400},
+	"kaze_r": {"name": "Kaze R", "class": "C", "cost": 5000, "mult": 1.35, "lane": 0.07, "hp": 570},
+	"stallion_v8": {"name": "Stallion V8", "class": "C", "cost": 8000, "mult": 1.45, "lane": 0.06, "hp": 480},
+	"stuttgart_9": {"name": "Stuttgart 9", "class": "B", "cost": 15000, "mult": 1.6, "lane": 0.1, "hp": 650},
+	"toro_verde": {"name": "Toro Verde", "class": "S", "cost": 30000, "mult": 1.8, "lane": 0.12, "hp": 640},
+	"cavallo_rosso": {"name": "Cavallo Rosso", "class": "S", "cost": 38000, "mult": 1.9, "lane": 0.13, "hp": 720},
+	"woking_sport": {"name": "Woking Sport", "class": "S", "cost": 45000, "mult": 2.0, "lane": 0.14, "hp": 720},
+	"spektr": {"name": "Spektr", "class": "S+", "cost": 80000, "mult": 2.3, "lane": 0.16, "hp": 1600},
+	"vento": {"name": "Vento", "class": "S+", "cost": 95000, "mult": 2.4, "lane": 0.17, "hp": 800},
+	"molsheim_16": {"name": "Molsheim 16", "class": "S+", "cost": 120000, "mult": 2.6, "lane": 0.18, "hp": 1500},
+}
+const CAR_ORDER = ["pchelka", "iskra_gti", "sedan_rs", "kaze_r", "stallion_v8", "stuttgart_9",
+	"toro_verde", "cavallo_rosso", "woking_sport", "spektr", "vento", "molsheim_16"]
+const START_CAR = "pchelka"
+# Kto grał przed garażem aut, zachowuje swoje zielone Lambo
+const LEGACY_CAR = "toro_verde"
+
 
 static func new_save() -> Dictionary:
 	return {
@@ -43,6 +65,8 @@ static func new_save() -> Dictionary:
 		"color": "green",
 		"owned_colors": ["green"],
 		"levels": {"engine": 0, "gearbox": 0, "turbo": 0},
+		"car": START_CAR,
+		"owned_cars": [START_CAR],
 	}
 
 
@@ -64,6 +88,17 @@ static func load_save(path: String = SAVE_PATH) -> Dictionary:
 	data["color"] = color if data["owned_colors"].has(color) else "green"
 	for key in UPGRADES:
 		data["levels"][key] = clampi(int(cfg.get_value("upgrades", key, 0)), 0, MAX_LEVEL)
+	# Auta: stary zapis (bez sekcji "cars") dostaje Toro Verde, którym grał
+	var legacy = not cfg.has_section("cars")
+	var cars = cfg.get_value("cars", "owned", [START_CAR, LEGACY_CAR] if legacy else [START_CAR])
+	data["owned_cars"] = []
+	for c in cars:
+		if CARS.has(c) and not data["owned_cars"].has(c):
+			data["owned_cars"].append(c)
+	if not data["owned_cars"].has(START_CAR):
+		data["owned_cars"].insert(0, START_CAR)
+	var car = cfg.get_value("cars", "selected", LEGACY_CAR if legacy else START_CAR)
+	data["car"] = car if data["owned_cars"].has(car) else START_CAR
 	return data
 
 
@@ -75,7 +110,29 @@ static func write_save(data: Dictionary, path: String = SAVE_PATH) -> int:
 	cfg.set_value("garage", "owned_colors", data["owned_colors"])
 	for key in data["levels"]:
 		cfg.set_value("upgrades", key, data["levels"][key])
+	cfg.set_value("cars", "selected", data["car"])
+	cfg.set_value("cars", "owned", data["owned_cars"])
 	return cfg.save(path)
+
+
+# ---------- Auta ----------
+
+# Kupuje auto (jeśli trzeba) i od razu je wybiera.
+static func choose_car(data: Dictionary, key: String) -> bool:
+	if not CARS.has(key):
+		return false
+	if not data["owned_cars"].has(key):
+		var cost = CARS[key]["cost"]
+		if data["btc"] < cost:
+			return false
+		data["btc"] -= cost
+		data["owned_cars"].append(key)
+	data["car"] = key
+	return true
+
+
+static func car_info(data: Dictionary) -> Dictionary:
+	return CARS[data["car"]]
 
 
 # ---------- Sklep ----------
@@ -113,12 +170,13 @@ static func choose_color(data: Dictionary, key: String) -> bool:
 
 # ---------- Efekty w grze ----------
 
+# Silnik (+25% za poziom) razy mnożnik auta
 static func coin_multiplier(data: Dictionary) -> float:
-	return 1.0 + 0.25 * data["levels"]["engine"]
+	return (1.0 + 0.25 * data["levels"]["engine"]) * car_info(data)["mult"]
 
 
 static func lane_speed_multiplier(data: Dictionary) -> float:
-	return 1.0 + 0.12 * data["levels"]["gearbox"]
+	return 1.0 + 0.12 * data["levels"]["gearbox"] + car_info(data)["lane"]
 
 
 static func flight_duration(data: Dictionary, base: float) -> float:
@@ -129,9 +187,9 @@ static func car_color(data: Dictionary) -> Color:
 	return COLORS[data["color"]]["color"]
 
 
-# Moc silnika do wyświetlania w garażu (Huracan EVO ma 640 KM)
+# Moc silnika do wyświetlania w garażu: moc auta + ulepszenia
 static func horsepower(data: Dictionary) -> int:
-	return 640 + 45 * data["levels"]["engine"]
+	return car_info(data)["hp"] + 45 * data["levels"]["engine"]
 
 
 # Po wypadku: monety z przejazdu trafiają do portfela, aktualizujemy rekord.

@@ -108,7 +108,9 @@ const NIGHT_LENGTH = 35.0
 const DUSK_LENGTH = 6.0 # zmierzch i świt
 const CYCLE_LENGTH = DAY_LENGTH + DUSK_LENGTH + NIGHT_LENGTH + DUSK_LENGTH
 
-const NIGHT_SPEED_MULT = 1.45 # nocne auta pędzą szybciej niż dzienny ruch
+# Nocne auta jadą szybciej niż dzienny ruch, więc zbliżają się do Lambo wolniej
+# (dzienne auta zbliżają się z mnożnikiem 1.0). Trudność dają zmiany pasów.
+const NIGHT_SPEED_MULT = 0.72
 const NIGHT_LANE_CHANGE_CHANCE = 0.55
 const BLINK_TIME = 0.9 # tyle sekund kierunkowskaz miga przed zmianą pasa
 const NIGHT_SAFE_GAP = 85.0 # pusta przerwa przed pierwszym nocnym rzędem
@@ -160,3 +162,87 @@ static func lane_change_is_safe(target_lane: int, z: float, others: Array, windo
 				return false
 			used[o["lane"]] = true
 	return used.size() < LANE_COUNT
+
+
+# ---------- Power-upy ----------
+
+# Waga = jak często wypada. Tesla to lot, tarcza przyjmuje jedno uderzenie,
+# magnes ściąga monety z sąsiednich pasów, nitro: rozpędza i taranuje auta.
+const POWERUPS = {
+	"tesla": {"weight": 3, "duration": FLIGHT_DURATION, "name": "LATAJĄCA TESLA"},
+	"shield": {"weight": 3, "duration": 15.0, "name": "TARCZA"},
+	"magnet": {"weight": 3, "duration": 10.0, "name": "MAGNES"},
+	"nitro": {"weight": 2, "duration": 4.0, "name": "NITRO"},
+}
+const MAGNET_RANGE = 7.5 # m - zasięg magnesu (sąsiednie pasy)
+const NITRO_FLOW = 2.4 # nitro: droga płynie tyle razy szybciej (zamiast ROAD_FLOW)
+
+
+static func pick_powerup(rng: RandomNumberGenerator) -> String:
+	var total = 0
+	for k in POWERUPS:
+		total += POWERUPS[k]["weight"]
+	var r = rng.randi_range(1, total)
+	for k in POWERUPS:
+		r -= POWERUPS[k]["weight"]
+		if r <= 0:
+			return k
+	return "tesla"
+
+
+static func magnet_pulls(lambo_pos: Vector3, coin_pos: Vector3) -> bool:
+	return absf(coin_pos.x - lambo_pos.x) < MAGNET_RANGE and coin_pos.z > lambo_pos.z - 30.0 and coin_pos.z < lambo_pos.z + 2.0 and coin_pos.y < 4.0
+
+
+# ---------- Żywy ruch: hamowanie i korki ----------
+
+const BRAKE_CHANCE = 0.35 # szansa, że dzienne auto zahamuje przed graczem
+const BRAKE_MULT = 1.25 # hamujące auto zbliża się szybciej
+const BRAKE_TIME = 1.3
+const JAM_CHANCE = 0.06 # szansa na korek w rzędzie (dzień)
+const JAM_ROWS = 4 # długość korka w rzędach
+const JAM_COLUMN = 3 # aut jedno za drugim na zablokowanym pasie
+const JAM_CAR_GAP = 6.5
+
+
+# Auta za hamującym (bliżej gracza, ten sam pas) też hamują - fala hamowania.
+# cars: [{lane, z}]. Zwraca indeksy aut, które mają zahamować.
+static func braking_wave(cars: Array, leader: int) -> Array:
+	var result = [leader]
+	var lane = cars[leader]["lane"]
+	var z = cars[leader]["z"]
+	for i in range(cars.size()):
+		if i != leader and cars[i]["lane"] == lane and cars[i]["z"] > z and cars[i]["z"] < z + 45.0:
+			result.append(i)
+	return result
+
+
+# Korek: dwa sąsiednie pasy stoją, trzeci zostaje wolny
+static func jam_lanes(rng: RandomNumberGenerator) -> Array:
+	var free = rng.randi_range(0, LANE_COUNT - 1)
+	var lanes = []
+	for i in range(LANE_COUNT):
+		if i != free:
+			lanes.append(i)
+	return lanes
+
+
+# ---------- Pościg policji ----------
+
+const POLICE_FIRST_CHASE = 35.0 # s od startu do pierwszego fotoradaru
+const POLICE_CHASE_EVERY = 75.0
+const POLICE_CHASE_TIME = 22.0 # tyle trzeba uciekać
+const POLICE_ESCAPE_BTC = 25
+const POLICE_AHEAD_Z = -20.0 # radiowóz wyprzedza i ustawia się tu przed graczem
+const POLICE_BLOCK_EVERY = 3.2 # co tyle sekund próbuje zajechać drogę
+const POLICE_OVERTAKE_SPEED = 18.0 # m/s szybciej niż gracz
+
+
+# Kiedy następny pościg (w sekundach jazdy)
+static func next_chase_time(now: float, first: bool) -> float:
+	return POLICE_FIRST_CHASE if first else now + POLICE_CHASE_EVERY
+
+
+# Radiowóz zajeżdża drogę tylko wtedy, gdy na innych pasach zostaje przejazd.
+static func police_can_block(target_lane: int, police_z: float, others: Array) -> bool:
+	return lane_change_is_safe(target_lane, police_z, others, 16.0)

@@ -5,6 +5,7 @@ extends SceneTree
 # Kod wyjścia 0 = wszystko przeszło.
 
 const Logic = preload("res://lane_logic.gd")
+const Towns = preload("res://towns.gd")
 const Progression = preload("res://progression.gd")
 const TEST_SAVE = "user://test_save.cfg"
 
@@ -130,7 +131,7 @@ func test_day_night_logic():
 	check(Logic.darkness(Logic.CYCLE_LENGTH + 1.0) == 0.0, "po nocy wraca dzień")
 	check(Logic.row_gap(30.0, false) < Logic.row_gap(30.0, true), "w dzień ruch jest gęstszy niż w nocy")
 	check(Logic.max_blocked(50.0, false) == 2 and Logic.max_blocked(50.0, true) == 1, "w nocy mniej aut naraz")
-	check(Logic.NIGHT_SPEED_MULT > 1.0, "nocne auta jadą szybciej")
+	check(Logic.NIGHT_SPEED_MULT < 1.0, "nocne auta jadą szybciej (zbliżają się wolniej niż dzienne)")
 	# Zmiana pasa nocnego auta
 	check(Logic.lane_change_is_safe(1, -80.0, []), "pusty pas: można zjechać")
 	check(not Logic.lane_change_is_safe(3, -80.0, []), "nie można zjechać poza drogę")
@@ -145,7 +146,7 @@ func test_night_traffic(main):
 	main._was_night = true # bez automatycznej przerwy w ruchu podczas testu
 	var obs = main.spawn_obstacle("car", 0, -110.0, "sport")
 	obs["state"] = "idle"
-	check(obs["mult"] > 1.0, "nocne auto jest szybsze")
+	check(obs["mult"] < 1.0, "nocne auto jest szybsze od dziennego ruchu")
 	var saw_blink = false
 	for i in range(90):
 		await physics_frame
@@ -190,6 +191,53 @@ func test_instant_swipe(lambo):
 	lambo._unhandled_input(release)
 	check(lambo.lane == start_lane - 1, "puszczenie palca nie zmienia pasa drugi raz")
 	lambo.change_lane(start_lane - lambo.lane)
+
+
+# Kamera: przeszkody 20-150 m przed autem są widoczne nad dachem auta gracza
+# i poniżej napisów HUD, na każdym pasie, z autem na każdym pasie,
+# na telefonie 9:16 i na wysokim telefonie 9:20.
+func test_obstacles_visible(main):
+	var all_ok = true
+	var old_size = root.size
+	for screen in [Vector2i(720, 1280), Vector2i(720, 1600)]:
+		root.size = screen
+		await process_frame
+		for player_lane in range(3):
+			var ok = await obstacles_visible_from_lane(main, player_lane, Vector2(screen))
+			all_ok = all_ok and ok
+	root.size = old_size
+	check(all_ok, "przeszkody 20-150 m przed autem są widoczne nad autem i pod HUD-em na każdym pasie")
+	main.lambo.change_lane(1 - main.lambo.lane)
+	for i in range(30):
+		await physics_frame
+
+
+func obstacles_visible_from_lane(main, player_lane: int, size: Vector2) -> bool:
+	var lambo = main.lambo
+	var cam: Camera3D = main.camera
+	var hud_bottom = 160.0 # wynik i statystyki zajmują górne ~150 px
+	lambo.change_lane(player_lane - lambo.lane)
+	for i in range(30):
+		await physics_frame
+	cam.snap()
+	# Najwyższy punkt auta gracza na ekranie (dach i spojler)
+	var car_top = size.y
+	for x in [-0.9, 0.0, 0.9]:
+		for z in [-2.2, 0.0, 2.3]:
+			var p = cam.unproject_position(lambo.global_position + Vector3(x, 1.25, z))
+			car_top = minf(car_top, p.y)
+	var ok = true
+	for lane in range(3):
+		for d in [20.0, 40.0, 80.0, 150.0]:
+			var base = Vector3(Logic.lane_x(lane), 0.0, -d)
+			var bottom = cam.unproject_position(base)
+			var top = cam.unproject_position(base + Vector3(0, Logic.CAR_SIZE.y, 0))
+			var visible = bottom.x > 0 and bottom.x < size.x and not cam.is_position_behind(base) \
+				and bottom.y < car_top and top.y > hud_bottom
+			if not visible:
+				ok = false
+				print("niewidoczne (%dx%d): gracz na pasie %d, przeszkoda pas %d, %d m (dół %.0f, dach auta %.0f, góra %.0f)" % [size.x, size.y, player_lane, lane, d, bottom.y, car_top, top.y])
+	return ok
 
 
 func test_flying_tesla(main):
@@ -262,9 +310,32 @@ func test_progression():
 	check(Progression.flight_duration(data, 20.0) == 35.0, "turbo wydłuża lot Tesli")
 	Progression.buy_upgrade(data, "gearbox")
 	check(Progression.lane_speed_multiplier(data) > 1.0, "skrzynia przyspiesza zmianę pasa")
+	# Auta: start tanim hatchbackiem, supersamochody kosztują dużo i dają więcej BTC
+	check(Progression.new_save()["car"] == Progression.START_CAR, "nowa gra zaczyna się tanim autem")
+	var prev_cost = -1
+	var prev_mult = 0.0
+	var ladder_ok = true
+	for key in Progression.CAR_ORDER:
+		var info = Progression.CARS[key]
+		ladder_ok = ladder_ok and info["cost"] > prev_cost and info["mult"] > prev_mult - 0.001 and ResourceLoader.exists("res://assets/cars/%s.glb" % key)
+		prev_cost = info["cost"]
+		prev_mult = info["mult"]
+	check(ladder_ok and Progression.CAR_ORDER.size() == 12, "12 aut: każde droższe od poprzedniego, z modelem 3D")
+	var cars = Progression.new_save()
+	cars["btc"] = 600
+	check(not Progression.choose_car(cars, "toro_verde"), "na Toro Verde trzeba uzbierać")
+	check(Progression.choose_car(cars, "iskra_gti") and cars["btc"] == 100 and cars["car"] == "iskra_gti", "kupno auta pobiera BTC i od razu je wybiera")
+	check(is_equal_approx(Progression.coin_multiplier(cars), 1.1), "lepsze auto daje większy mnożnik BTC")
+	check(Progression.choose_car(cars, "pchelka") and cars["btc"] == 100, "kupione auto wybiera się za darmo")
 	check(Progression.write_save(data, TEST_SAVE) == OK, "zapis na dysk")
 	var loaded = Progression.load_save(TEST_SAVE)
-	check(loaded["btc"] == data["btc"] and loaded["color"] == "orange" and loaded["levels"]["turbo"] == 5 and loaded["owned_colors"].has("orange"), "po ponownym uruchomieniu wszystko jest zapamiętane")
+	check(loaded["btc"] == data["btc"] and loaded["color"] == "orange" and loaded["levels"]["turbo"] == 5 and loaded["owned_colors"].has("orange") and loaded["car"] == data["car"], "po ponownym uruchomieniu wszystko jest zapamiętane")
+	# Stary zapis bez aut: gracz zachowuje zielone Lambo
+	var old = ConfigFile.new()
+	old.set_value("wallet", "btc", 77)
+	old.save(TEST_SAVE)
+	var migrated = Progression.load_save(TEST_SAVE)
+	check(migrated["btc"] == 77 and migrated["car"] == Progression.LEGACY_CAR and migrated["owned_cars"].has(Progression.START_CAR), "stary zapis: zostaje Toro Verde i BTC")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(TEST_SAVE))
 
 
@@ -312,6 +383,13 @@ func test_garage_scene():
 	check(Progression.load_save(TEST_SAVE)["color"] == "yellow", "zakupy w garażu są zapisane")
 	garage.close_shop()
 	check(garage.menu.visible and not garage.shop.visible, "powrót ze sklepu")
+	check(garage.find_child("NextCar", true, false) != null and garage.find_child("PrevCar", true, false) != null, "w garażu są strzałki wyboru auta")
+	garage.browse(1)
+	check(garage.browse_key == "iskra_gti" and garage.car_name_label.text.contains("Iskra") and garage.drive_button.text.contains("500"), "strzałka pokazuje następne auto z ceną")
+	check(not garage.drive_or_buy() and garage.data["car"] == Progression.START_CAR, "bez BTC nie da się kupić auta")
+	garage.browse(-2)
+	check(garage.browse_key == "molsheim_16" and garage.car != null, "lista aut się zawija (najdroższe auto)")
+	garage.browse(1)
 	garage.queue_free()
 	await process_frame
 
@@ -321,6 +399,7 @@ func test_game_scene():
 	main.save_path = TEST_SAVE
 	root.add_child(main)
 	await process_frame
+	main._next_chase = 1e9 # pościg sprawdzamy osobno
 	var lambo = main.lambo
 	check(lambo != null and lambo.lane == 1, "Lambo startuje na środkowym pasie")
 
@@ -355,16 +434,40 @@ func test_game_scene():
 	main.coins.clear()
 	main._distance_since_row = -100000.0 # bez nowych rzędów w trakcie testu
 
+	var score_before = main.score
+	var distance_points = 20 * main.game_speed * main.ROAD_FLOW / 60.0 / 10.0
 	main.spawn_coin(lambo.lane, -3.0, 0.7)
 	for i in range(20):
 		await physics_frame
-	check(main.score == 10 and main.coins_collected == 1, "zebranie monety daje 10 punktów")
+	var gained = main.score - score_before
+	check(gained >= 10 and gained <= 10 + ceili(distance_points) and main.coins_collected == 1, "zebranie monety daje 10 punktów (+ punkty za dystans)")
+	check(main.score > 0 and score_before > 0, "punkty za przejechany dystans")
 
 	await test_flying_tesla(main)
 	await test_night_traffic(main)
+	await test_obstacles_visible(main)
 	for obs in main.obstacles:
 		obs["node"].queue_free()
 	main.obstacles.clear()
+	await test_powerups_and_police(main)
+
+	# Wyprzedzenie na styk: auto jedzie na naszym pasie, w ostatniej chwili zmiana pasa
+	var nm_before = main.near_misses
+	var lane_now = lambo.lane
+	main.spawn_obstacle("car", lane_now, -30.0)
+	for i in range(15):
+		await physics_frame
+	lambo.change_lane(1 if lane_now < 2 else -1)
+	for i in range(60):
+		await physics_frame
+	check(not main.is_game_over and main.near_misses == nm_before + 1, "ominięcie auta w ostatniej chwili = wyprzedzenie na styk")
+	check(main.combo >= 1, "wyprzedzenie na styk uruchamia combo")
+	for obs in main.obstacles:
+		obs["node"].queue_free()
+	main.obstacles.clear()
+	lambo.change_lane(1 - lambo.lane)
+	for i in range(10):
+		await physics_frame
 
 	var overtaken_before = main.overtaken
 	main.spawn_obstacle("car", 0, -8.0)
@@ -383,3 +486,185 @@ func test_game_scene():
 	var saved = Progression.load_save(TEST_SAVE)
 	check(saved["btc"] == 90 + main.btc_earned and main.btc_earned >= 1, "zebrane BTC trafiają do garażu")
 	main.queue_free()
+
+
+func clear_road(main):
+	for obs in main.obstacles:
+		obs["node"].queue_free()
+	main.obstacles.clear()
+	for c in main.coins:
+		c.queue_free()
+	main.coins.clear()
+
+
+func test_living_logic():
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 5
+	var seen = {}
+	for i in range(300):
+		seen[Logic.pick_powerup(rng)] = true
+	check(seen.size() == 4, "wypadają wszystkie 4 power-upy (Tesla, tarcza, magnes, nitro)")
+	check(Logic.magnet_pulls(Vector3.ZERO, Vector3(Logic.LANE_WIDTH, 0.7, -15)) and not Logic.magnet_pulls(Vector3.ZERO, Vector3(0, 0.7, -60)), "magnes ściąga monety z sąsiedniego pasa, ale nie z daleka")
+	var cars = [{"lane": 0, "z": -90.0}, {"lane": 0, "z": -70.0}, {"lane": 1, "z": -80.0}, {"lane": 0, "z": -150.0}]
+	var wave = Logic.braking_wave(cars, 0)
+	check(wave.has(0) and wave.has(1) and not wave.has(2) and not wave.has(3), "fala hamowania: hamują auta za hamującym na tym samym pasie")
+	var jam = Logic.jam_lanes(rng)
+	check(jam.size() == 2 and jam[0] != jam[1], "korek blokuje dwa pasy, jeden zostaje wolny")
+	check(not Logic.police_can_block(1, -30.0, [{"lane": 0, "z": -32.0}, {"lane": 2, "z": -28.0}]), "radiowóz nie zajedzie drogi, gdy zablokowałby wszystkie pasy")
+	check(Logic.police_can_block(1, -30.0, [{"lane": 0, "z": -32.0}]), "radiowóz zajeżdża drogę, gdy zostaje przejazd")
+
+
+func test_powerups_and_police(main):
+	var lambo = main.lambo
+	main._distance_since_row = -100000.0
+	clear_road(main)
+	test_living_logic()
+
+	# Tarcza: jedno uderzenie bez wypadku, auto odlatuje
+	lambo.start_powerup("shield", 15.0)
+	check(lambo.has_shield() and lambo.get_node("ShieldBubble").visible, "tarcza: widać bańkę wokół auta")
+	main.spawn_obstacle("car", lambo.lane, -6.0)
+	for i in range(30):
+		await physics_frame
+	check(not main.is_game_over and not lambo.has_shield() and main.debris.size() > 0, "tarcza przyjmuje uderzenie, auto odlatuje")
+	for i in range(80):
+		await physics_frame
+
+	# Magnes: moneta z sąsiedniego pasa przylatuje
+	lambo.start_powerup("magnet", 10.0)
+	var before = main.coins_collected
+	var other = 0 if lambo.lane != 0 else 1
+	main.spawn_coin(other, -20.0, 0.7)
+	for i in range(60):
+		await physics_frame
+	check(main.coins_collected == before + 1, "magnes ściąga monetę z sąsiedniego pasa")
+	lambo.magnet_left = 0.0
+
+	# Złota sztabka = 5 BTC
+	before = main.coins_collected
+	main.spawn_coin(lambo.lane, -3.0, 0.7, 5)
+	for i in range(20):
+		await physics_frame
+	check(main.coins_collected == before + 5, "złota sztabka daje 5 BTC")
+
+	# Nitro: taranuje auto
+	var score_before = main.score
+	main.spawn_powerup(lambo.lane, -4.0, "nitro")
+	for i in range(15):
+		await physics_frame
+	check(lambo.nitro_left > 0.0 and lambo.is_invulnerable(), "zebranie nitro włącza dopalacz")
+	main.spawn_obstacle("car", lambo.lane, -12.0)
+	for i in range(30):
+		await physics_frame
+	check(not main.is_game_over and main.score >= score_before + 100, "nitro taranuje auta (+100 pkt)")
+	lambo.nitro_left = 0.0
+	clear_road(main)
+
+	# Żywy ruch: fala hamowania ze światłami STOP
+	var front = main.spawn_obstacle("car", 0, -95.0)
+	var back = main.spawn_obstacle("car", 0, -75.0)
+	var side = main.spawn_obstacle("car", 1, -85.0)
+	main.start_braking(front)
+	var brake_mi = back["node"].find_child("BrakeLights", true, false)
+	check(front["mult"] > 1.0 and back["mult"] > 1.0 and side["mult"] == 1.0, "hamuje auto i auta za nim na tym samym pasie")
+	check(brake_mi != null and brake_mi.material_override != null, "przy hamowaniu świecą światła STOP")
+	for i in range(100):
+		await physics_frame
+	check(front["mult"] == 1.0, "po chwili auto przestaje hamować")
+	clear_road(main)
+
+	# Korek: dwa pasy stoją w kolumnach z awaryjnymi, trzeci wolny z monetami
+	main.spawn_jam_row(-140.0)
+	var hazard = 0
+	var lanes = {}
+	for o in main.obstacles:
+		if o["hazard"]:
+			hazard += 1
+			lanes[o["lane"]] = true
+	check(hazard == 2 * Logic.JAM_COLUMN and lanes.size() == 2 and main.coins.size() >= 3, "korek: kolumny aut na dwóch pasach, monety na wolnym")
+	main._jam_rows_left = 0
+	clear_road(main)
+
+	# Pościg: radiowóz wyprzedza, ustawia się przed graczem; po czasie ucieczka = BTC
+	lambo.landing_grace_left = 1e9
+	main.start_chase()
+	check(main.chasing and not main.police.is_empty() and main.police["kind"] == "police", "fotoradar uruchamia pościg z radiowozem")
+	check(main.power_label != null, "HUD pokazuje czas pościgu")
+	for i in range(220):
+		await physics_frame
+	var pz = main.police["node"].position.z
+	check(pz < -10.0 and main.police["pstate"] in ["cruise", "block", "brake", "recover"], "radiowóz wyprzedza i jedzie przed graczem")
+	before = main.coins_collected
+	main.chase_time_left = 0.02
+	for i in range(5):
+		await physics_frame
+	check(not main.chasing and main.escapes == 1 and main.coins_collected == before + Logic.POLICE_ESCAPE_BTC, "ucieczka przed policją daje BTC")
+	for i in range(240):
+		await physics_frame
+	check(main.police.is_empty(), "radiowóz odjeżdża po ucieczce")
+	main._next_chase = 1e9
+	clear_road(main)
+
+	# Etap DRIFT: droga wije się w zakrętach, auto jedzie bokiem, punkty za drift
+	var t_before = main.time_alive
+	main.time_alive = main.DRIFT_START + 0.5
+	for i in range(90):
+		await physics_frame
+	check(main.drifting and absf(main.curve) > 0.0, "etap DRIFT: droga skręca")
+	var far = main.spawn_obstacle("car", 1, -120.0)
+	await physics_frame
+	await physics_frame
+	check(absf(far["node"].position.x - Logic.lane_x(1)) > 1.0, "zakręt: dalekie auta są przesunięte razem z drogą")
+	check(main.drift_points > 0.0 and absf(lambo.drift_yaw) > 0.0, "w zakręcie auto jedzie bokiem i zbiera punkty driftu")
+	var coins_b = main.coins_collected
+	main.spawn_coin(lambo.lane, -4.0, 0.7)
+	for i in range(20):
+		await physics_frame
+	check(main.coins_collected == coins_b + 1, "w zakręcie zbieranie monet działa jak na prostej")
+	clear_road(main)
+	main.drift_points = 500.0
+	coins_b = main.coins_collected
+	main.time_alive = main.DRIFT_START + main.DRIFT_LENGTH + 0.5
+	for i in range(3):
+		await physics_frame
+	check(not main.drifting and main.coins_collected == coins_b + floori(500.0 / main.DRIFT_BTC_PER_POINTS), "koniec driftu: punkty zamieniają się na BTC")
+	for i in range(120):
+		await physics_frame
+	check(main.curve == 0.0, "po drifcie droga znów jest prosta")
+	main.time_alive = t_before
+	clear_road(main)
+
+	# Etapy: po pełnym cyklu dnia i nocy hiperprzestrzeń, potem nowe miasto
+	check(Towns.index_at(0.0, Logic.CYCLE_LENGTH) == 0 and Towns.index_at(Logic.CYCLE_LENGTH + 1.0, Logic.CYCLE_LENGTH) == 1 and Towns.TOWNS.size() >= 4, "4 miasta, co cykl dnia i nocy kolejne")
+	var saved_time = main.time_alive
+	main.time_alive = Logic.CYCLE_LENGTH + 0.5
+	for i in range(3):
+		await physics_frame
+	check(main.space_left > 0.0 and main.stars.emitting and main.town_index == 1, "po cyklu: etap HIPERPRZESTRZEŃ i zmiana miasta")
+	var hidden = true
+	for item in main.scenery:
+		if item.has("kind") and item["node"].visible:
+			hidden = false
+	check(hidden, "w kosmosie miasto znika")
+	clear_road(main)
+	main.spawn_space_row(-140.0)
+	var space_lanes = {}
+	for o in main.obstacles:
+		space_lanes[o["lane"]] = true
+	check(main.obstacles.size() == 2 and not space_lanes.has(main._space_lane) and main.coins.size() == 3, "w kosmosie jeden wolny pas z monetami")
+	clear_road(main)
+	main.space_left = 0.01
+	for i in range(3):
+		await physics_frame
+	check(main.space_left <= 0.0 and main.phase_label.text.contains(Towns.TOWNS[1]["name"]), "po kosmosie: witaj w nowym mieście")
+	var replaced = false
+	for i in range(240):
+		await physics_frame
+	for item in main.scenery:
+		if item.has("town") and item["town"] == 1:
+			replaced = true
+	check(replaced, "budynki i drzewa zmieniają się na styl nowego miasta")
+	main.time_alive = saved_time
+	main.town_index = 0
+	lambo.landing_grace_left = 0.0
+	clear_road(main)

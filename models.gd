@@ -321,11 +321,11 @@ static func facade_materials() -> Array:
 	return result
 
 
-static func building(rng: RandomNumberGenerator, palette: Array, neon: Color, sign_text: String = "") -> Node3D:
+static func building(rng: RandomNumberGenerator, palette: Array, neon: Color, sign_text: String = "", min_h: float = 10.0, max_h: float = 34.0) -> Node3D:
 	var b = Node3D.new()
 	var w = rng.randf_range(5.0, 8.0)
 	var d = rng.randf_range(6.0, 10.0)
-	var h = rng.randf_range(10.0, 34.0)
+	var h = rng.randf_range(min_h, max_h)
 	var wall = palette[rng.randi_range(0, palette.size() - 1)]
 	var mat = facade(wall)
 	# Wieża + węższa nadbudówka (uskok jak w wieżowcach)
