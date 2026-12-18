@@ -307,3 +307,30 @@ const MAX_DAMAGE = 3 # tyle otarć wytrzyma auto
 # Otarcie bokiem: zderzenie w trakcie zmiany pasa, gdy auta są obok siebie, a nie jedno za drugim
 static func is_side_swipe(changing_lane: bool, lambo_pos: Vector3, obs_pos: Vector3) -> bool:
 	return changing_lane and absf(lambo_pos.x - obs_pos.x) > 1.0
+
+
+# ---------- Zdarzenia na drodze: roboty drogowe, bramki, piesi ----------
+
+const ROADWORKS_CHANCE = 0.05  # szansa na rząd, w dzień
+const ROADWORKS_ROWS = 4       # ile rzędów trwa zwężenie
+const CONE_SIZE = Vector3(0.6, 0.8, 0.6)
+const CONES_PER_ROW = 4
+const TOLL_EVERY = 45          # bramki co tyle rzędów (w dzień, bez pościgu)
+const TOLL_REWARD = 3          # BTC za przejazd otwartą bramką
+const PEDESTRIAN_CHANCE = 0.04
+const PERSON_SIZE = Vector3(0.7, 1.8, 0.6)
+const PERSON_SPEED = 2.6       # m/s w poprzek drogi
+
+
+# Bramki: jedna otwarta, dwie zamknięte (losowo).
+static func toll_open_lane(rng: RandomNumberGenerator) -> int:
+	return rng.randi_range(0, LANE_COUNT - 1)
+
+
+# Pas najbliższy pozycji x (pieszy idący w poprzek).
+static func nearest_lane(x: float) -> int:
+	var best = 0
+	for i in range(LANE_COUNT):
+		if absf(lane_x(i) - x) < absf(lane_x(best) - x):
+			best = i
+	return best

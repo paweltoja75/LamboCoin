@@ -620,6 +620,63 @@ func test_powerups_and_police(main):
 	lambo.nitro_left = 0.0
 	clear_road(main)
 
+	# Roboty drogowe: pachołki tylko na jednym pasie, zawsze jest wolny pas
+	main._works_rows_left = 0
+	main.spawn_roadworks_row(-120.0)
+	var cone_lanes = {}
+	var all_lanes = {}
+	for o in main.obstacles:
+		all_lanes[o["lane"]] = true
+		if o["kind"] == "cone":
+			cone_lanes[o["lane"]] = true
+	check(cone_lanes.size() == 1 and all_lanes.size() <= 2 and main._works_rows_left == Logic.ROADWORKS_ROWS - 1, "roboty drogowe zamykają jeden pas, zostaje wolny")
+	clear_road(main)
+	main._works_rows_left = 0
+
+	# Bramki: przejazd przez otwartą daje BTC, dwa pasy zamknięte szlabanem
+	main.spawn_toll_row(-30.0)
+	var gate = null
+	var arms = 0
+	for o in main.obstacles:
+		if o["kind"] == "toll_gate":
+			gate = o
+		elif o["kind"] == "barrier":
+			arms += 1
+	check(gate != null and arms == 2, "bramki: jedna otwarta, dwie zamknięte")
+	for o in main.obstacles.duplicate():
+		if o["kind"] == "barrier":
+			o["node"].queue_free()
+			main.obstacles.erase(o)
+	lambo.lane = gate["lane"]
+	lambo.position.x = Logic.lane_x(gate["lane"])
+	var toll_before = main.coins_collected
+	for i in range(90):
+		await physics_frame
+	check(not main.is_game_over and main.coins_collected == toll_before + Logic.TOLL_REWARD and main.tolls_passed == 1, "przejazd przez otwartą bramkę daje BTC")
+	clear_road(main)
+
+	# Pieszy przechodzi w poprzek; z nitro odskakuje zamiast wypadku
+	var walker = main.spawn_static("person", 0, -60.0, main.make_person(), Logic.PERSON_SIZE)
+	walker["dir"] = 1
+	walker["state"] = "cross"
+	walker["phase"] = 0.0
+	var x0 = walker["node"].position.x
+	for i in range(10):
+		await physics_frame
+	check(walker["node"].position.x > x0, "pieszy idzie w poprzek drogi")
+	clear_road(main)
+	var jogger = main.spawn_static("person", lambo.lane, -8.0, main.make_person(), Logic.PERSON_SIZE)
+	jogger["dir"] = 1
+	jogger["state"] = "cross"
+	jogger["phase"] = 0.0
+	jogger["node"].position.x = lambo.position.x
+	lambo.nitro_left = 2.0
+	for i in range(30):
+		await physics_frame
+	check(not main.is_game_over and jogger["state"] == "dodge", "z nitro pieszy odskakuje, bez wypadku")
+	lambo.nitro_left = 0.0
+	clear_road(main)
+
 	# Żywy ruch: fala hamowania ze światłami STOP
 	var front = main.spawn_obstacle("car", 0, -95.0)
 	var back = main.spawn_obstacle("car", 0, -75.0)

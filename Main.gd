@@ -58,6 +58,10 @@ var coins = [] # [Node3D]
 var powerups = [] # [Node3D] - latające Tesle do zebrania
 var scenery = [] # paski na jezdni, latarnie i budynki, zawijane w pętli
 var _distance_since_row = 0.0
+var _works_rows_left = 0
+var _works_lane = 0
+var _road_step = 0.0
+var tolls_passed = 0
 var _rows_spawned = 0
 var _sky_lane = 1
 var _was_night = false
@@ -161,6 +165,7 @@ const CRASH_TIPS = {
 	"car": ["Zmieniaj pas wcześniej, zanim auto będzie tuż przed Tobą.", "Ominięcie auta na styk daje combo i BTC.", "Tarcza z power-upu przyjmie jedno uderzenie."],
 	"wear": ["Otarcia psują auto: 3 otarcia i koniec. Nie zjeżdżaj na pas obok auta.", "Nitro taranuje auta bez szkody."],
 	"police": ["Policja hamuje przed Tobą: zjedź na wolny pas od razu.", "Wytrzymaj 22 s pościgu: +25 BTC i klucz."],
+	"person": ["Pieszy idzie w poprzek: zjedź na pas, który już minął.", "Z nitro lub tarczą pieszy zdąży odskoczyć."],
 }
 var game_over_panel: Control
 var coin_sound: AudioStreamPlayer
@@ -1113,6 +1118,7 @@ func _tick(delta):
 		step *= 1.0 + (Logic.NITRO_FLOW - ROAD_FLOW)
 		camera.boost = 1.0
 	var road_step = step * flow
+	_road_step = road_step
 	lambo.ground_speed = game_speed * flow
 	camera.speed_ratio = (game_speed - START_SPEED) / (MAX_SPEED - START_SPEED)
 	effects.set_speed(1.0 if lambo.nitro_left > 0.0 or space_left > 0.0 else camera.speed_ratio)
@@ -1231,7 +1237,25 @@ func update_traffic(delta: float, step: float):
 				crash()
 				return
 			continue
-		node.position.z += step * obs["mult"]
+		if obs.get("static", false):
+			node.position.z += _road_step
+		else:
+			node.position.z += step * obs["mult"]
+		if obs["kind"] == "person":
+			update_person(obs, delta)
+		if obs["kind"] == "toll_gate":
+			# Otwarta bramka: przejazd przez nią = opłata zwrócona w BTC
+			if not obs["passed"] and node.position.z > lambo.position.z:
+				obs["passed"] = true
+				if lambo.lane == obs["lane"] and lambo.is_on_ground():
+					tolls_passed += 1
+					coins_collected += Logic.TOLL_REWARD
+					effects.popup(lambo.global_position + Vector3(0, 2.5, -2), "BRAMKA +%d BTC" % Logic.TOLL_REWARD, Color(0.4, 1.0, 0.5))
+					play_sfx("powerup", -8.0)
+			if node.position.z > DESPAWN_Z + 6.0:
+				node.queue_free()
+				obstacles.remove_at(i)
+			continue
 		if obs["kind"] in ["carrier", "truck"]:
 			# Laweta / ciężarówka: można po niej jeździć, ale nie wjechać w jej tył czy bok
 			if node.position.z - Logic.vehicle_length(obs["kind"]) * 0.5 > DESPAWN_Z:
@@ -1254,7 +1278,8 @@ func update_traffic(delta: float, step: float):
 					crash(obs)
 					return
 			continue
-		update_braking(obs, delta)
+		if not obs.get("static", false):
+			update_braking(obs, delta)
 		if obs["hazard"]:
 			var on = fmod(Time.get_ticks_msec() / 1000.0, 0.7) > 0.35
 			for b in obs["blinkers"]:
@@ -1262,7 +1287,7 @@ func update_traffic(delta: float, step: float):
 		if not obs["wheels"].is_empty():
 			# Auto jedzie do przodu: koła kręcą się z jego własną prędkością
 			CarModels.roll_wheels(obs["wheels"], step * (ROAD_FLOW - obs["mult"]), 0.33)
-		if obs["state"] != "":
+		if obs["state"] != "" and not obs.get("static", false):
 			update_lane_change(obs, delta)
 		# Auto na pasie gracza tuż przed nim = zagrożenie; jeśli gracz je ominie, to "na styk"
 		if not obs["passed"] and obs["lane"] == lambo.lane and node.position.z > -28.0 and not lambo.is_flying():
@@ -1277,6 +1302,17 @@ func update_traffic(delta: float, step: float):
 			node.queue_free()
 			obstacles.remove_at(i)
 		elif Logic.hits_obstacle(lambo.position, node.position, obs["size"]):
+			if obs["kind"] == "person":
+				if obs["state"] == "dodge":
+					continue
+				if lambo.nitro_left > 0.0 or lambo.has_shield() or lambo.is_invulnerable():
+					# Pieszy w ostatniej chwili odskakuje na pobocze
+					obs["state"] = "dodge"
+					if lambo.has_shield() and lambo.nitro_left <= 0.0 and not lambo.is_invulnerable():
+						lambo.use_shield()
+					continue
+				crash(obs)
+				return
 			if lambo.nitro_left > 0.0:
 				smash(i, false) # nitro taranuje
 			elif lambo.is_invulnerable():
@@ -1696,6 +1732,13 @@ func spawn_row(z: float):
 	if _jam_rows_left > 0 or (not night and _rows_spawned > 10 and not chasing and not drifting and rng.randf() < Logic.JAM_CHANCE):
 		spawn_jam_row(z)
 		return
+	if not night and not chasing and not drifting and not is_drift_time() and _rows_spawned > 12:
+		if _rows_spawned % Logic.TOLL_EVERY == 0:
+			spawn_toll_row(z)
+			return
+		if _works_rows_left > 0 or rng.randf() < Logic.ROADWORKS_CHANCE:
+			spawn_roadworks_row(z)
+			return
 	_convoy_cooldown -= 1
 	if not drifting and not is_drift_time() and not chasing and _rows_spawned > 8 and _convoy_cooldown <= 0 and rng.randf() < Logic.CONVOY_CHANCE:
 		spawn_convoy_row(z)
@@ -1714,6 +1757,8 @@ func spawn_row(z: float):
 			spawn_obstacle("car", lane, z)
 
 	var free = Logic.free_lanes(blocked)
+	if not night and not drifting and blocked.size() == 1 and _rows_spawned > 6 and rng.randf() < Logic.PEDESTRIAN_CHANCE:
+		spawn_pedestrian(z - 6.0)
 	if can_spawn_powerup() and rng.randf() < Logic.POWERUP_CHANCE:
 		spawn_powerup(free[rng.randi_range(0, free.size() - 1)], z + 8.0, Logic.pick_powerup(rng))
 	elif rng.randf() < COIN_ROW_CHANCE:
@@ -2272,6 +2317,8 @@ func crash(hit: Dictionary = {}):
 	model.scale = Vector3(1.04, 0.94, 0.86)
 	model.rotation.y = rng.randf_range(-0.5, 0.5)
 	model.rotation.z = rng.randf_range(-0.08, 0.08)
+	if not hit.is_empty() and hit["kind"] == "person":
+		hit["state"] = "dodge"
 	if not hit.is_empty() and hit["kind"] == "car" and obstacles.has(hit):
 		obstacles.erase(hit)
 		debris.append({"node": hit["node"], "vel": Vector3(rng.randf_range(-3, 3), 4.0, -9.0), "spin": Vector3(rng.randf_range(-2, 2), rng.randf_range(-3, 3), rng.randf_range(-2, 2))})
@@ -2292,8 +2339,9 @@ func crash(hit: Dictionary = {}):
 		mission_bonus += m["reward"]
 		mission_text += "\nMISJA: %s  +%d BTC" % [Progression.mission_text(m), m["reward"]]
 	Progression.write_save(save_data, save_path)
-	var kind = "police" if caught_by_police else ("wear" if hit.is_empty() else "car")
-	var reason = {"police": "Złapany przez policję", "wear": "Auto rozbite od otarć", "car": "Wypadek na autostradzie"}[kind]
+	var kind = "police" if caught_by_police else ("wear" if hit.is_empty() else ("person" if hit["kind"] == "person" else "car"))
+	var reason = {"police": "Złapany przez policję", "wear": "Auto rozbite od otarć", "car": "Wypadek na autostradzie",
+		"person": "Pieszy na drodze! Trzeba było ominąć"}[kind]
 	go_title.text = "BUSTED!" if kind == "police" else "REKT!"
 	go_reason.text = reason
 	go_score.text = str(score)
@@ -2347,3 +2395,187 @@ func make_button(text: String, color: Color) -> Button:
 		st.set_corner_radius_all(22)
 		b.add_theme_stylebox_override(state, st)
 	return b
+
+
+# ---------- Zdarzenia na drodze ----------
+
+# Roboty drogowe: jeden pas zamknięty pachołkami przez kilka rzędów; na początku znak.
+func spawn_roadworks_row(z: float):
+	if _works_rows_left == 0:
+		_works_rows_left = Logic.ROADWORKS_ROWS
+		_works_lane = rng.randi_range(0, Logic.LANE_COUNT - 1)
+		show_phase_message("ROBOTY DROGOWE! Pas zamknięty", Color(1.0, 0.6, 0.1))
+		var sign_obs = spawn_static("cone", _works_lane, z + 6.0, make_works_sign(), Vector3(1.6, 2.2, 0.4))
+		sign_obs["hazard"] = false
+	_works_rows_left -= 1
+	var gap = row_gap() / Logic.CONES_PER_ROW
+	for k in range(Logic.CONES_PER_ROW):
+		spawn_static("cone", _works_lane, z - k * gap, make_cone(), Logic.CONE_SIZE)
+	# Na jednym z pozostałych pasów czasem auto; zawsze zostaje wolny pas
+	var others = [0, 1, 2]
+	others.erase(_works_lane)
+	if rng.randf() < 0.5:
+		spawn_obstacle("car", others[rng.randi_range(0, 1)], z)
+	else:
+		var lane = others[rng.randi_range(0, 1)]
+		for i in range(3):
+			spawn_coin(lane, z + 4.0 + i * 3.0, 0.7)
+
+
+# Bramki na autostradzie: przez otwartą (zielona) przejazd i zwrot BTC, zamknięte szlabany = wypadek.
+func spawn_toll_row(z: float):
+	var open = Logic.toll_open_lane(rng)
+	show_phase_message("BRAMKI! Jedź na zielone", Color(0.4, 1.0, 0.5))
+	var gantry = make_toll_gantry(open)
+	var g = spawn_static("toll_gate", open, z, gantry, Vector3.ZERO)
+	g["passed"] = false
+	for lane in range(Logic.LANE_COUNT):
+		if lane != open:
+			spawn_static("barrier", lane, z + 0.1, make_toll_arm(), Logic.BARRIER_SIZE)
+	_distance_since_row = -8.0
+
+
+# Pieszy wchodzi z pobocza i przechodzi w poprzek wszystkich pasów.
+func spawn_pedestrian(z: float):
+	var side = -1 if rng.randf() < 0.5 else 1
+	var start_x = side * (Logic.LANE_WIDTH * 1.5 + 1.5)
+	var node = make_person()
+	var obs = spawn_static("person", Logic.nearest_lane(start_x), z, node, Logic.PERSON_SIZE)
+	node.position.x = start_x
+	obs["dir"] = -side
+	obs["state"] = "cross"
+	obs["phase"] = 0.0
+
+
+func update_person(obs: Dictionary, delta: float):
+	var node = obs["node"]
+	obs["phase"] += delta * 9.0
+	var swing = sin(obs["phase"]) * 0.7
+	for leg in obs.get("legs", []):
+		leg.rotation.x = swing * leg.get_meta("dir")
+	if obs["state"] == "dodge":
+		# Odskok na najbliższe pobocze
+		var target = signf(node.position.x if node.position.x != 0.0 else obs["dir"]) * (Logic.LANE_WIDTH * 1.5 + 2.5)
+		node.position.x = move_toward(node.position.x, target, delta * 14.0)
+		node.position.y = absf(sin(obs["phase"] * 0.5)) * 0.6
+	else:
+		node.position.x += obs["dir"] * Logic.PERSON_SPEED * delta
+		if absf(node.position.x) > Logic.LANE_WIDTH * 1.5 + 2.0:
+			obs["state"] = "dodge" # zszedł z drogi
+	node.rotation.y = PI * 0.5 * obs["dir"]
+	obs["lane"] = Logic.nearest_lane(node.position.x)
+
+
+# Statyczny obiekt na drodze (stoi na asfalcie, przesuwa się z drogą).
+func spawn_static(kind: String, lane: int, z: float, node: Node3D, size: Vector3) -> Dictionary:
+	node.position = Vector3(Logic.lane_x(lane), 0, z)
+	add_child(node)
+	var obs = {"node": node, "size": size, "kind": kind, "passed": false, "lane": lane, "static": true,
+		"mult": ROAD_FLOW, "state": "", "target": lane, "timer": 0.0, "blinkers": [], "wheels": [], "threat": false,
+		"brake_t": 0.0, "brake_checked": true, "hazard": false}
+	if kind == "person":
+		obs["legs"] = node.get_meta("legs")
+	obstacles.append(obs)
+	return obs
+
+
+func make_cone() -> Node3D:
+	var n = Node3D.new()
+	var orange = Models.material(Color(1.0, 0.42, 0.05), 0.0, 0.6, 0.4)
+	var white = Models.material(Color(0.95, 0.95, 0.95), 0.0, 0.5, 0.6)
+	var cone = CylinderMesh.new()
+	cone.top_radius = 0.04
+	cone.bottom_radius = 0.24
+	cone.height = 0.75
+	cone.radial_segments = 10
+	n.add_child(Models.instance(cone, orange, Vector3(0, 0.42, 0)))
+	n.add_child(Models.instance(Models.cylinder(0.17, 0.1, 10), white, Vector3(0, 0.5, 0)))
+	n.add_child(Models.instance(Models.box(Vector3(0.55, 0.05, 0.55)), Models.material(Color(0.1, 0.1, 0.1), 0.0, 0.8), Vector3(0, 0.025, 0)))
+	n.scale = Vector3.ONE * 1.3
+	return n
+
+
+func make_works_sign() -> Node3D:
+	var n = Node3D.new()
+	var yellow = Models.material(Color(1.0, 0.75, 0.05), 0.0, 0.5, 0.8)
+	var dark = Models.material(Color(0.15, 0.15, 0.17), 0.5, 0.5)
+	n.add_child(Models.instance(Models.box(Vector3(1.5, 1.1, 0.08)), yellow, Vector3(0, 1.5, 0)))
+	for side in [-1, 1]:
+		n.add_child(Models.instance(Models.box(Vector3(0.08, 1.0, 0.08)), dark, Vector3(side * 0.6, 0.5, 0)))
+	var l = Label3D.new()
+	n.scale = Vector3.ONE * 1.5
+	l.text = "ROBOTY\n>>>"
+	l.font_size = 64
+	l.pixel_size = 0.008
+	l.modulate = Color(0.05, 0.05, 0.05)
+	l.outline_size = 0
+	l.position = Vector3(0, 1.5, 0.05)
+	n.add_child(l)
+	# migające światło ostrzegawcze
+	n.add_child(Models.instance(Models.box(Vector3(0.2, 0.2, 0.2)), Models.material(Color(1, 0.6, 0), 0.0, 0.5, 4.0), Vector3(0, 2.15, 0)))
+	return n
+
+
+# Brama z daszkiem nad całą drogą; nad otwartym pasem zielone światło, nad zamkniętymi czerwone.
+func make_toll_gantry(open_lane: int) -> Node3D:
+	var n = Node3D.new()
+	var grey = Models.material(Color(0.75, 0.77, 0.8), 0.6, 0.4)
+	var roof_w = Logic.LANE_WIDTH * Logic.LANE_COUNT + 2.0
+	# węzeł stoi na środku otwartego pasa; daszek nad całą drogą
+	var cx = -Logic.lane_x(open_lane)
+	n.add_child(Models.instance(Models.box(Vector3(roof_w, 0.5, 3.0)), grey, Vector3(cx, 5.2, 0)))
+	for i in [0, Logic.LANE_COUNT]:
+		var x = cx + Logic.lane_x(0) - Logic.LANE_WIDTH * 0.5 + i * Logic.LANE_WIDTH + (-0.6 if i == 0 else 0.6)
+		n.add_child(Models.instance(Models.box(Vector3(0.5, 5.0, 1.2)), grey, Vector3(x, 2.5, 0)))
+	for lane in range(Logic.LANE_COUNT):
+		var col = Color(0.1, 1.0, 0.3) if lane == open_lane else Color(1.0, 0.1, 0.1)
+		n.add_child(Models.instance(Models.box(Vector3(0.7, 0.4, 0.1)), Models.material(col, 0.0, 0.5, 4.0),
+			Vector3(cx + Logic.lane_x(lane), 4.7, 1.55)))
+	var l = Label3D.new()
+	l.text = "BRAMKI  ₿"
+	l.font_size = 96
+	l.pixel_size = 0.012
+	l.modulate = Color(1.0, 0.85, 0.2)
+	l.position = Vector3(cx, 5.2, 1.55)
+	n.add_child(l)
+	return n
+
+
+# Szlaban zamkniętej bramki (biało-czerwony), można go przeskoczyć jak barierę.
+func make_toll_arm() -> Node3D:
+	var n = Node3D.new()
+	var red = Models.material(Color(0.9, 0.1, 0.12), 0.0, 0.5, 0.6)
+	var white = Models.material(Color(0.95, 0.95, 0.95), 0.0, 0.5, 0.3)
+	for i in range(6):
+		n.add_child(Models.instance(Models.box(Vector3(0.45, 0.14, 0.14)), red if i % 2 == 0 else white, Vector3(-1.2 + i * 0.45 + 0.1, 0.75, 0)))
+	n.add_child(Models.instance(Models.box(Vector3(0.3, 0.9, 0.3)), Models.material(Color(0.2, 0.2, 0.22), 0.5, 0.5), Vector3(-1.35, 0.45, 0)))
+	return n
+
+
+# Pieszy w dresie: tułów, głowa, dwie nogi (machają w biegu).
+func make_person() -> Node3D:
+	var n = Node3D.new()
+	var suits = [Color(0.9, 0.2, 0.5), Color(0.2, 0.5, 1.0), Color(1.0, 0.8, 0.1), Color(0.3, 0.85, 0.4)]
+	var suit = Models.material(suits[rng.randi_range(0, suits.size() - 1)], 0.0, 0.7)
+	var skin = Models.material(Color(0.95, 0.75, 0.6), 0.0, 0.8)
+	var dark = Models.material(Color(0.15, 0.15, 0.2), 0.0, 0.8)
+	var body = CapsuleMesh.new()
+	body.radius = 0.22
+	body.height = 0.8
+	n.add_child(Models.instance(body, suit, Vector3(0, 1.25, 0)))
+	var head = SphereMesh.new()
+	head.radius = 0.15
+	head.height = 0.3
+	n.add_child(Models.instance(head, skin, Vector3(0, 1.78, 0)))
+	var legs = []
+	for side in [-1, 1]:
+		var hip = Node3D.new()
+		hip.position = Vector3(side * 0.1, 0.88, 0)
+		hip.set_meta("dir", side)
+		hip.add_child(Models.instance(Models.box(Vector3(0.13, 0.85, 0.15)), dark, Vector3(0, -0.42, 0)))
+		n.add_child(hip)
+		legs.append(hip)
+	for side in [-1, 1]:
+		n.add_child(Models.instance(Models.box(Vector3(0.1, 0.55, 0.1)), suit, Vector3(side * 0.28, 1.2, 0)))
+	n.set_meta("legs", legs)
+	return n
