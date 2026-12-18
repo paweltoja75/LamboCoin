@@ -35,6 +35,8 @@ var _pitch = 0.0
 var shield_left = 0.0
 var magnet_left = 0.0
 var nitro_left = 0.0
+var floor_height = 0.0 # wysokość nawierzchni pod autem (dach ciężarówki, najazd lawety) - ustawia gra
+var prev_lane = 1
 var drift_yaw = 0.0 # etap drift: auto jedzie bokiem (ustawia gra)
 var _shield_bubble: MeshInstance3D
 
@@ -53,7 +55,19 @@ func _ready():
 
 
 func is_on_ground() -> bool:
-	return position.y <= 0.0 and vertical_velocity <= 0.0 and not is_flying()
+	return position.y <= floor_height + 0.001 and vertical_velocity <= 0.0 and not is_flying()
+
+
+# W trakcie zmiany pasa (do otarć bokiem)
+func is_changing_lane() -> bool:
+	return _lane_t < 1.0
+
+
+# Otarcie bokiem: auto odbija z powrotem na poprzedni pas
+func bounce_back():
+	lane = prev_lane
+	_lane_from_x = position.x
+	_lane_t = 0.0
 
 
 # Leci albo jeszcze opada po skończonym locie
@@ -126,6 +140,7 @@ func change_lane(direction: int):
 		return
 	var new_lane = Logic.clamp_lane(lane + direction)
 	if new_lane != lane:
+		prev_lane = lane
 		lane = new_lane
 		_lane_from_x = position.x
 		_lane_t = 0.0
@@ -223,13 +238,16 @@ func _physics_process(delta):
 		_process_flight(delta)
 		return
 
-	# Skok i grawitacja
+	# Najazd: nawierzchnia pod autem wyżej (rampa, dach) - auto na nią wjeżdża
+	if vertical_velocity <= 0.0 and position.y < floor_height and position.y > floor_height - 0.6:
+		position.y = floor_height
+	# Skok, grawitacja i zjazd z dachu w powietrze
 	if not is_on_ground():
 		var g = FAST_FALL_GRAVITY if fast_falling else GRAVITY
 		vertical_velocity -= g * delta
 		position.y += vertical_velocity * delta
-		if position.y <= 0.0:
-			position.y = 0.0
+		if position.y <= floor_height:
+			position.y = floor_height
 			vertical_velocity = 0.0
 			fast_falling = false
 

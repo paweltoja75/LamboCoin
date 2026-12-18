@@ -5,6 +5,7 @@ extends RefCounted
 
 const SEGMENTS = 18 # punktów na obwodzie przekroju
 
+const SHOP_COLORS = [Color(1.0, 0.3, 0.3), Color(0.3, 0.8, 1.0), Color(1.0, 0.85, 0.3), Color(0.5, 1.0, 0.5), Color(1.0, 0.5, 0.9)]
 static var _mesh_cache = {}
 static var _material_cache = {}
 
@@ -267,25 +268,39 @@ static func blinker(parent: Node3D, side: int) -> MeshInstance3D:
 # ---------- Miasto ----------
 
 # Tekstury okien generowane raz w pamięci (bez plików).
-# lit=false: wygląd w dzień (ściana biała = kolor elewacji, okna ciemne szkło)
-# lit=true: maska świecenia w nocy (czarne tło, część okien zapalona)
-static func window_texture(lit: bool) -> ImageTexture:
-	var key = "win_tex|%s" % lit
+# lit=false: wygląd w dzień (ramy = kolor elewacji, okna: szkło z odbiciem nieba)
+# lit=true: maska świecenia w nocy (część okien zapalona ciepłym lub zimnym światłem)
+static func window_texture(lit: bool, dense: bool = false) -> ImageTexture:
+	var key = "win_tex|%s|%s" % [lit, dense]
 	if _mesh_cache.has(key):
 		return _mesh_cache[key]
-	var img = Image.create(64, 64, false, Image.FORMAT_RGB8)
+	var n = 8 if dense else 4 # okien w rzędzie na kafelku
+	var size = 128
+	var cell = size / n
+	var img = Image.create(size, size, false, Image.FORMAT_RGB8)
 	img.fill(Color.BLACK if lit else Color.WHITE)
 	var rng = RandomNumberGenerator.new()
-	rng.seed = 42
-	for wy in range(4):
-		for wx in range(4):
+	rng.seed = 42 if not dense else 7
+	for wy in range(n):
+		for wx in range(n):
 			var r = rng.randf()
-			var c: Color
+			var x0 = wx * cell + (1 if dense else 3)
+			var y0 = wy * cell + (1 if dense else 4)
+			var ww = cell - (2 if dense else 6)
+			var wh = cell - (2 if dense else 8)
 			if lit:
-				c = Color(1.0, 0.85, 0.55) * (0.4 + r * 0.6) if r > 0.3 else Color(0.03, 0.04, 0.08)
+				var c = Color(0.03, 0.04, 0.08)
+				if r > 0.35:
+					c = Color(1.0, 0.82, 0.5) * (0.5 + r * 0.5) if r > 0.55 else Color(0.6, 0.8, 1.0) * (0.4 + r * 0.5)
+				img.fill_rect(Rect2i(x0, y0, ww, wh), c)
 			else:
-				c = Color(0.3, 0.4, 0.55).lerp(Color(0.55, 0.65, 0.8), r)
-			img.fill_rect(Rect2i(wx * 16 + 3, wy * 16 + 4, 10, 9), c)
+				# Szkło: ciemniejsze na dole, jaśniejsze u góry (odbicie nieba) + szprosy
+				for yy in range(wh):
+					var t = float(yy) / wh
+					var c = Color(0.18, 0.26, 0.38).lerp(Color(0.5, 0.62, 0.78), 1.0 - t).lerp(Color(0.35, 0.42, 0.5), r * 0.4)
+					img.fill_rect(Rect2i(x0, y0 + yy, ww, 1), c)
+				if not dense:
+					img.fill_rect(Rect2i(x0 + ww / 2, y0, 1, wh), Color(0.85, 0.85, 0.85))
 	img.generate_mipmaps()
 	var tex = ImageTexture.create_from_image(img)
 	_mesh_cache[key] = tex
@@ -293,22 +308,23 @@ static func window_texture(lit: bool) -> ImageTexture:
 
 
 # Materiał elewacji: kolor ściany + okna; okna świecą w nocy (emission).
-static func facade(color: Color) -> StandardMaterial3D:
-	var key = "facade|" + color.to_html()
+# glass = szklany wieżowiec: gęste okna, połysk jak lustro.
+static func facade(color: Color, glass: bool = false) -> StandardMaterial3D:
+	var key = "facade|%s|%s" % [color.to_html(), glass]
 	if _material_cache.has(key):
 		return _material_cache[key]
 	var mat = StandardMaterial3D.new()
 	mat.albedo_color = color
-	mat.albedo_texture = window_texture(false)
+	mat.albedo_texture = window_texture(false, glass)
 	mat.uv1_triplanar = true
-	mat.uv1_scale = Vector3(0.25, 0.25, 0.25)
+	mat.uv1_scale = Vector3(0.25, 0.25, 0.25) if not glass else Vector3(0.18, 0.18, 0.18)
 	mat.emission_enabled = true
-	mat.emission_texture = window_texture(true)
+	mat.emission_texture = window_texture(true, glass)
 	mat.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY # świecą tylko okna
 	mat.emission = Color.WHITE
 	mat.emission_energy_multiplier = 0.15
-	mat.roughness = 0.5
-	mat.metallic = 0.3
+	mat.roughness = 0.12 if glass else 0.55
+	mat.metallic = 0.75 if glass else 0.2
 	_material_cache[key] = mat
 	return mat
 
@@ -321,35 +337,90 @@ static func facade_materials() -> Array:
 	return result
 
 
+# Budynek: podium ze sklepami na parterze, trzon, uskoki, detale na dachu.
+# Typy: wieżowiec z uskokami, szklana wieża z pionowymi żebrami, niska kamienica z dachem.
 static func building(rng: RandomNumberGenerator, palette: Array, neon: Color, sign_text: String = "", min_h: float = 10.0, max_h: float = 34.0) -> Node3D:
 	var b = Node3D.new()
-	var w = rng.randf_range(5.0, 8.0)
+	var w = rng.randf_range(5.5, 8.5)
 	var d = rng.randf_range(6.0, 10.0)
 	var h = rng.randf_range(min_h, max_h)
 	var wall = palette[rng.randi_range(0, palette.size() - 1)]
-	var mat = facade(wall)
-	# Wieża + węższa nadbudówka (uskok jak w wieżowcach)
-	b.add_child(instance(box(Vector3(w, h, d)), mat, Vector3(0, h * 0.5, 0)))
-	var top_h = rng.randf_range(2.0, 7.0)
-	if rng.randf() < 0.65:
-		b.add_child(instance(box(Vector3(w * 0.7, top_h, d * 0.7)), mat, Vector3(0, h + top_h * 0.5, 0)))
-		h += top_h
-	# Neonowy gzyms
-	b.add_child(instance(box(Vector3(w + 0.1, 0.25, d + 0.1)), material(neon, 0.0, 0.5, 2.0), Vector3(0, h - 0.3, 0)))
+	var low = max_h <= 15.0
+	var kind = "house" if low else ("glass" if rng.randf() < 0.35 else "tower")
+	var trim = material(wall.darkened(0.35), 0.3, 0.5)
+	# Parter: witryny sklepów (ciemne szkło + świecący pas szyldu)
+	var shop_h = 3.2
+	var shop_glass = material(Color(0.08, 0.1, 0.13), 0.6, 0.15)
+	b.add_child(instance(box(Vector3(w + 0.3, shop_h, d + 0.3)), shop_glass, Vector3(0, shop_h * 0.5, 0)))
+	var shop_sign = SHOP_COLORS[rng.randi_range(0, SHOP_COLORS.size() - 1)]
+	b.add_child(instance(box(Vector3(w + 0.4, 0.45, d + 0.4)), material(shop_sign, 0.0, 0.5, 1.4), Vector3(0, shop_h - 0.35, 0)))
+	b.add_child(instance(box(Vector3(w + 0.5, 0.2, d + 0.5)), trim, Vector3(0, shop_h + 0.05, 0)))
+	var body_h = h - shop_h
+	var top = shop_h
+	match kind:
+		"glass":
+			var gm = facade(wall.lerp(Color(0.55, 0.7, 0.85), 0.5), true)
+			b.add_child(instance(box(Vector3(w, body_h, d)), gm, Vector3(0, top + body_h * 0.5, 0)))
+			# Pionowe żebra na rogach i w środku
+			for fx in [-0.5, 0.0, 0.5]:
+				for fz in [-0.5, 0.5]:
+					b.add_child(instance(box(Vector3(0.18, body_h, 0.18)), trim, Vector3(fx * w, top + body_h * 0.5, fz * d)))
+			top += body_h
+			# Świecąca korona
+			b.add_child(instance(box(Vector3(w * 0.8, 1.6, d * 0.8)), gm, Vector3(0, top + 0.8, 0)))
+			top += 1.6
+		"tower":
+			var mat = facade(wall)
+			b.add_child(instance(box(Vector3(w, body_h, d)), mat, Vector3(0, top + body_h * 0.5, 0)))
+			# Gzymsy co kilka pięter
+			var floors = int(body_h / 6.0)
+			for k in range(1, floors):
+				b.add_child(instance(box(Vector3(w + 0.15, 0.18, d + 0.15)), trim, Vector3(0, top + k * 6.0, 0)))
+			top += body_h
+			if rng.randf() < 0.65:
+				var top_h = rng.randf_range(2.5, 7.0)
+				b.add_child(instance(box(Vector3(w * 0.7, top_h, d * 0.7)), mat, Vector3(0, top + top_h * 0.5, 0)))
+				top += top_h
+		"house":
+			var mat = facade(wall)
+			b.add_child(instance(box(Vector3(w, body_h, d)), mat, Vector3(0, top + body_h * 0.5, 0)))
+			top += body_h
+			b.add_child(instance(box(Vector3(w + 0.35, 0.3, d + 0.35)), material(Color(0.92, 0.9, 0.85), 0.0, 0.7), Vector3(0, top + 0.15, 0)))
+			# Spadzisty dach z dachówki (graniastosłup)
+			var roof = CylinderMesh.new()
+			roof.top_radius = 0.0
+			roof.bottom_radius = d * 0.62
+			roof.height = w
+			roof.radial_segments = 3
+			roof.rings = 1
+			var r = instance(roof, material(Color(0.62, 0.22, 0.14), 0.0, 0.8), Vector3(0, top + 0.3 + d * 0.15, 0))
+			r.rotation = Vector3(0, 0, PI / 2)
+			r.scale = Vector3(1, 1, 0.55)
+			b.add_child(r)
+			top += d * 0.31
+	if kind != "house":
+		# Neonowy gzyms
+		b.add_child(instance(box(Vector3(w + 0.1, 0.25, d + 0.1)), material(neon, 0.0, 0.5, 2.0), Vector3(0, top - 0.3, 0)))
+		# Dach: klimatyzatory i zbiornik
+		var grey = material(Color(0.55, 0.56, 0.58), 0.6, 0.4)
+		for k in range(rng.randi_range(1, 3)):
+			b.add_child(instance(box(Vector3(1.0, 0.7, 1.2)), grey, Vector3(rng.randf_range(-w * 0.3, w * 0.3), top + 0.35, rng.randf_range(-d * 0.3, d * 0.3))))
+		if rng.randf() < 0.3:
+			b.add_child(instance(cylinder(0.8, 1.6, 10), material(Color(0.45, 0.35, 0.28), 0.2, 0.7), Vector3(w * 0.25, top + 0.8, -d * 0.2)))
 	# Neon na dachu, zwrócony w stronę kamery
 	if sign_text != "":
 		var board = Label3D.new()
 		board.text = sign_text
-		board.pixel_size = 0.03
+		board.pixel_size = 0.03 if not low else 0.018
 		board.font_size = 96
 		board.outline_size = 18
 		board.modulate = neon
-		board.position = Vector3(0, h + 1.6, d * 0.5 - 0.5)
+		board.position = Vector3(0, top + 1.6, d * 0.5 - 0.5) if not low else Vector3(0, shop_h + 1.2, d * 0.5 + 0.3)
 		b.add_child(board)
 	# Antena
-	elif rng.randf() < 0.4:
-		b.add_child(instance(cylinder(0.08, 4.0, 6), material(Color(0.6, 0.6, 0.65), 0.8, 0.3), Vector3(0, h + 2.0, 0)))
-		b.add_child(instance(box(Vector3(0.25, 0.25, 0.25)), material(Color(1, 0.1, 0.1), 0.0, 0.5, 4.0), Vector3(0, h + 4.0, 0)))
+	elif not low and rng.randf() < 0.4:
+		b.add_child(instance(cylinder(0.08, 4.0, 6), material(Color(0.6, 0.6, 0.65), 0.8, 0.3), Vector3(0, top + 2.0, 0)))
+		b.add_child(instance(box(Vector3(0.25, 0.25, 0.25)), material(Color(1, 0.1, 0.1), 0.0, 0.5, 4.0), Vector3(0, top + 4.0, 0)))
 	return b
 
 

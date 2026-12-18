@@ -63,8 +63,12 @@ static func paint_material(base: Material, color: Color) -> Material:
 	if not _paints.has(key):
 		var mat = base.duplicate() as StandardMaterial3D
 		mat.albedo_color = color
-		mat.metallic = 0.55
-		mat.roughness = 0.25
+		mat.metallic = 0.6
+		mat.roughness = 0.3
+		# Lakier z lakierem bezbarwnym: ostre odbicia na wierzchu
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.8
+		mat.clearcoat_roughness = 0.08
 		_paints[key] = mat
 	return _paints[key]
 
