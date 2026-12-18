@@ -1767,6 +1767,15 @@ func _truck_wheels(node: Node3D, zs: Array):
 
 # Laweta: kabina z przodu, dolny pokład z dwoma autami, górny pokład i najazd z tyłu
 func make_carrier() -> Node3D:
+	if ResourceLoader.exists("res://assets/vehicles/carrier.glb"):
+		var c = vehicle_model("carrier", [Color(0.85, 0.1, 0.1), Color(0.95, 0.95, 0.95), Color(0.1, 0.3, 0.8), Color(1.0, 0.6, 0.05)][rng.randi_range(0, 3)])
+		for k in range(2):
+			var key = CarModels.TRAFFIC_CARS[rng.randi_range(0, CarModels.TRAFFIC_CARS.size() - 1)]
+			if CarModels.exists(key):
+				var car = CarModels.make(key, DAY_CAR_COLORS[rng.randi_range(0, DAY_CAR_COLORS.size() - 1)], 3.6)
+				car.position = Vector3(0, 0.88, -Logic.CARRIER_LENGTH * 0.5 + 4.6 + k * 4.0)
+				c.add_child(car)
+		return c
 	var n = Node3D.new()
 	var L = Logic.CARRIER_LENGTH
 	var H = Logic.DECK_HEIGHT
@@ -1809,7 +1818,26 @@ func make_carrier() -> Node3D:
 
 
 # Ciężarówka z płaskim dachem plandeki na wysokości pokładu lawety
+# Ciężarówka/laweta z Blendera (assets/vehicles), kabina w losowym kolorze
+func vehicle_model(key: String, body: Color) -> Node3D:
+	var n: Node3D = load("res://assets/vehicles/%s.glb" % key).instantiate()
+	for mi in n.find_children("*", "MeshInstance3D", true, false):
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		for s in range(mi.mesh.get_surface_count()):
+			var m = mi.mesh.surface_get_material(s)
+			if m and m.resource_name == "Body":
+				var pm = m.duplicate() as StandardMaterial3D
+				pm.albedo_color = body
+				mi.set_surface_override_material(s, pm)
+	var blob = blob_shadow_mesh()
+	blob.scale = Vector3(1.2, 1, Logic.vehicle_length(key) / 5.0)
+	n.add_child(blob)
+	return n
+
+
 func make_truck() -> Node3D:
+	if ResourceLoader.exists("res://assets/vehicles/truck.glb"):
+		return vehicle_model("truck", [Color(0.9, 0.9, 0.92), Color(0.15, 0.45, 0.25), Color(0.75, 0.2, 0.15), Color(0.2, 0.35, 0.7)][rng.randi_range(0, 3)])
 	var n = Node3D.new()
 	var L = Logic.TRUCK_LENGTH
 	var H = Logic.DECK_HEIGHT
