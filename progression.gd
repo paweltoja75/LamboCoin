@@ -70,6 +70,8 @@ static func new_save() -> Dictionary:
 		"owned_cars": [START_CAR],
 		"daily_day": -1, # numer dnia (od 1970) ostatniej odebranej nagrody dziennej
 		"streak": 0,
+		"sound": true,
+		"quality": "high", # "high" albo "low" (słabsze telefony)
 	}
 
 
@@ -89,6 +91,9 @@ static func load_save(path: String = SAVE_PATH) -> Dictionary:
 	data["best_score"] = int(cfg.get_value("wallet", "best_score", 0))
 	data["daily_day"] = int(cfg.get_value("daily", "day", -1))
 	data["streak"] = int(cfg.get_value("daily", "streak", 0))
+	data["sound"] = bool(cfg.get_value("settings", "sound", true))
+	var q = str(cfg.get_value("settings", "quality", "high"))
+	data["quality"] = q if q in ["high", "low"] else "high"
 	var owned = cfg.get_value("garage", "owned_colors", ["green"])
 	data["owned_colors"] = []
 	for c in owned:
@@ -125,6 +130,8 @@ static func write_save(data: Dictionary, path: String = SAVE_PATH) -> int:
 	cfg.set_value("wallet", "best_score", data["best_score"])
 	cfg.set_value("daily", "day", data.get("daily_day", -1))
 	cfg.set_value("daily", "streak", data.get("streak", 0))
+	cfg.set_value("settings", "sound", data.get("sound", true))
+	cfg.set_value("settings", "quality", data.get("quality", "high"))
 	cfg.set_value("garage", "color", data["color"])
 	cfg.set_value("garage", "owned_colors", data["owned_colors"])
 	for key in data["levels"]:
@@ -308,3 +315,16 @@ static func claim_daily(data: Dictionary, day: int) -> Dictionary:
 	data["btc"] += btc
 	data["keys"] += keys
 	return {"btc": btc, "keys": keys, "streak": streak}
+
+
+# ---------- Ustawienia ----------
+
+# Dźwięk: wycisza główną szynę audio (gra + garaż).
+static func apply_sound(data: Dictionary):
+	AudioServer.set_bus_mute(0, not data.get("sound", true))
+
+
+# Grafika niska: mniejsza rozdzielczość 3D (z wygładzaniem FSR), bez cieni i poświaty.
+static func apply_quality(data: Dictionary, viewport: Viewport):
+	var low = data.get("quality", "high") == "low"
+	viewport.scaling_3d_scale = 0.7 if low else 1.0

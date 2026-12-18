@@ -155,6 +155,8 @@ var coin_sound: AudioStreamPlayer
 func _ready():
 	rng.randomize()
 	save_data = Progression.load_save(save_path)
+	Progression.apply_sound(save_data)
+	Progression.apply_quality(save_data, get_viewport())
 	setup_environment()
 	setup_road()
 	setup_city()
@@ -194,6 +196,9 @@ func setup_environment():
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.12
 	env.adjustment_contrast = 1.06
+	var low = save_data.get("quality", "high") == "low"
+	if low:
+		env.glow_enabled = false
 	var world_env = WorldEnvironment.new()
 	world_env.environment = env
 	add_child(world_env)
@@ -205,7 +210,7 @@ func setup_environment():
 	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-38, -30, 0)
 	# Cień tylko blisko kamery (auto gracza i najbliższy ruch) - tanio na telefonie
-	sun.shadow_enabled = true
+	sun.shadow_enabled = not low
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 32.0
 	sun.shadow_blur = 1.5

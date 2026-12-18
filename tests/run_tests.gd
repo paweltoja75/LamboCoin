@@ -375,6 +375,13 @@ func test_garage_scene():
 	await process_frame
 	check(garage.btc_label.text.contains("300"), "garaż pokazuje portfel BTC")
 	check(garage.find_child("DriveButton", true, false) != null and garage.find_child("TuningButton", true, false) != null, "w garażu są przyciski JEDŹ i TUNING")
+	garage.toggle_sound()
+	check(AudioServer.is_bus_mute(0) and garage.sound_btn.text.contains("WYŁ"), "przełącznik dźwięku wycisza grę")
+	garage.toggle_sound()
+	check(not AudioServer.is_bus_mute(0), "dźwięk wraca")
+	garage.toggle_quality()
+	check(garage.get_viewport().scaling_3d_scale < 1.0 and garage.quality_btn.text.contains("NISKA"), "niska grafika zmniejsza rozdzielczość 3D")
+	garage.toggle_quality()
 	garage.open_shop()
 	await process_frame
 	check(garage.shop.visible and garage.find_child("Buy_engine", true, false) != null, "sklep z tuningiem się otwiera")
@@ -413,6 +420,12 @@ func test_garage_scene():
 	Progression.write_save(dd, "user://test_missions.cfg")
 	var dl = Progression.load_save("user://test_missions.cfg")
 	check(dl["daily_day"] == 1012 and dl["streak"] == 1, "nagroda dzienna jest zapisywana")
+	check(dl["sound"] == true and dl["quality"] == "high", "domyślnie dźwięk wł. i grafika wysoka")
+	dd["sound"] = false
+	dd["quality"] = "low"
+	Progression.write_save(dd, "user://test_missions.cfg")
+	dl = Progression.load_save("user://test_missions.cfg")
+	check(dl["sound"] == false and dl["quality"] == "low", "ustawienia są zapisywane")
 	var rich = Progression.new_save()
 	rich["btc"] = 200000
 	check(not Progression.choose_car(rich, "molsheim_16") and rich["btc"] == 200000, "hipersamochód wymaga też kluczy")
