@@ -442,6 +442,9 @@ func test_garage_scene():
 
 func test_game_scene():
 	var main = load("res://main.tscn").instantiate()
+	if not main.has_method("crash"):
+		check(false, "Main.gd się wczytuje (błąd składni?)")
+		return
 	main.save_path = TEST_SAVE
 	root.add_child(main)
 	await process_frame

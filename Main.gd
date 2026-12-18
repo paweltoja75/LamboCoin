@@ -352,6 +352,33 @@ func bend_material(color: Color, roughness: float = 0.8, metallic: float = 0.0, 
 	return mat
 
 
+# Powtarzalne drobiazgi (słupki, linie) złączone w jedną siatkę na całą długość drogi.
+# parts: [[mesh, material, offset], ...]; kopie co `spacing` metrów od DESPAWN_Z do SPAWN_Z.
+# Węzeł przesuwa się z drogą i cofa o `spacing`, więc wygląda jak nieskończony szereg.
+func add_merged_row(parts: Array, spacing: float):
+	var by_mat = {}
+	var count = int(ceilf((DESPAWN_Z - SPAWN_Z) / spacing)) + 2
+	for part in parts:
+		var mat = part[1]
+		if not by_mat.has(mat):
+			var st = SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			by_mat[mat] = st
+		for k in range(count):
+			by_mat[mat].append_from(part[0], 0, Transform3D(Basis(), part[2] + Vector3(0, 0, -k * spacing)))
+	var mesh = ArrayMesh.new()
+	for mat in by_mat:
+		mesh = by_mat[mat].commit(mesh)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
+	var mi = MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = 40.0 # wygięcie w zakręcie dzieje się w shaderze
+	mi.position.z = DESPAWN_Z
+	add_child(mi)
+	scenery.append({"node": mi, "spacing": spacing, "wrap": spacing})
+
+
 # Długi pas (260 m) podzielony na odcinki, żeby dało się go wygiąć
 func strip(size: Vector3) -> BoxMesh:
 	var m = BoxMesh.new()
@@ -420,21 +447,17 @@ func setup_road():
 		var rx = side * (paved * 0.5 + 0.25)
 		add_child(Models.instance(strip(Vector3(0.08, 0.34, 260)), rail, Vector3(rx, 0.62, -110)))
 		add_child(Models.instance(strip(Vector3(0.05, 0.08, 260)), rail, Vector3(rx + side * 0.03, 0.85, -110)))
-	var post_mesh = Models.box(Vector3(0.12, 0.8, 0.12))
-	var post_mat = Models.material(Color(0.45, 0.47, 0.5), 0.7, 0.4)
-	var reflector = Models.material(Color(1.0, 0.6, 0.1), 0.0, 0.4, 1.5)
-	var z0 = DESPAWN_Z
-	while z0 > SPAWN_Z - 4.0:
-		for side in [-1, 1]:
-			var post = Node3D.new()
-			post.position = Vector3(side * (paved * 0.5 + 0.38), 0, z0)
-			post.add_child(Models.instance(post_mesh, post_mat, Vector3(0, 0.4, 0)))
-			post.add_child(Models.instance(Models.box(Vector3(0.04, 0.1, 0.08)), reflector, Vector3(-side * 0.14, 0.62, 0)))
-			add_child(post)
-			scenery.append({"node": post, "spacing": 4.0})
-		z0 -= 4.0
+	# Słupki barierki z odblaskami: jedna wspólna siatka na całą długość (2 wywołania rysowania zamiast ~170)
+	var post_mat = bend_material(Color(0.45, 0.47, 0.5), 0.4, 0.7)
+	var reflector = bend_material(Color(1.0, 0.6, 0.1), 0.4, 0.0, 1.5)
+	var post_parts = []
+	for side in [-1, 1]:
+		var px = side * (paved * 0.5 + 0.38)
+		post_parts.append([Models.box(Vector3(0.12, 0.8, 0.12)), post_mat, Vector3(px, 0.4, 0)])
+		post_parts.append([Models.box(Vector3(0.04, 0.1, 0.08)), reflector, Vector3(px - side * 0.14, 0.62, 0)])
+	add_merged_row(post_parts, 4.0)
 	# Drzewa między autostradą a miastem
-	z0 = DESPAWN_Z
+	var z0 = DESPAWN_Z
 	while z0 > SPAWN_Z - 9.0:
 		for side in [-1, 1]:
 			var tree = make_tree(side, z0)
@@ -473,17 +496,14 @@ func setup_road():
 	add_child(stars)
 
 
-	# Przerywane linie między pasami
-	var dash_mesh = Models.box(Vector3(0.16, 0.02, 3.0))
-	var z = DESPAWN_Z
-	while z > SPAWN_Z - DASH_SPACING:
-		for i in range(1, Logic.LANE_COUNT):
-			var x = (Logic.lane_x(i - 1) + Logic.lane_x(i)) * 0.5
-			var dash = Models.instance(dash_mesh, white, Vector3(x, 0.01, z))
-			add_child(dash)
-			scenery.append({"node": dash, "spacing": DASH_SPACING})
-		z -= DASH_SPACING
+	# Przerywane linie między pasami: też jedna siatka
+	var dash_parts = []
+	for i in range(1, Logic.LANE_COUNT):
+		var x = (Logic.lane_x(i - 1) + Logic.lane_x(i)) * 0.5
+		dash_parts.append([Models.box(Vector3(0.16, 0.02, 3.0)), white_line, Vector3(x, 0.01, 0)])
+	add_merged_row(dash_parts, DASH_SPACING)
 
+	var z = DESPAWN_Z
 	# Latarnie
 	z = DESPAWN_Z
 	while z > SPAWN_Z - LAMP_SPACING:
@@ -1099,6 +1119,10 @@ func _tick(delta):
 	for item in scenery:
 		var node = item["node"]
 		node.position.z += road_step
+		if item.has("wrap"):
+			if node.position.z > DESPAWN_Z:
+				node.position.z -= item["wrap"]
+			continue
 		if node.position.z > DESPAWN_Z:
 			# Zawijamy na koniec kolumny, zachowując równe odstępy
 			var span = ceilf((DESPAWN_Z - SPAWN_Z) / item["spacing"] + 1.0) * item["spacing"]
@@ -1722,7 +1746,8 @@ func bend_world():
 	if curve == 0.0:
 		return
 	for item in scenery:
-		_bend_node(item["node"], true)
+		if not item.has("wrap"):
+			_bend_node(item["node"], true)
 	for o in obstacles:
 		_bend_node(o["node"], true)
 	for c in coins:
