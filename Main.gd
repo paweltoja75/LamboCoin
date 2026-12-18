@@ -648,6 +648,31 @@ func add_tesla_smoke(tesla: Node3D):
 	tesla.add_child(boost)
 
 
+var _smoke_mat: StandardMaterial3D
+
+func smoke_material() -> StandardMaterial3D:
+	if _smoke_mat == null:
+		var g = Gradient.new()
+		g.set_color(0, Color(1, 1, 1, 1))
+		g.set_color(1, Color(1, 1, 1, 0))
+		g.add_point(0.45, Color(1, 1, 1, 0.55))
+		var tex = GradientTexture2D.new()
+		tex.gradient = g
+		tex.fill = GradientTexture2D.FILL_RADIAL
+		tex.fill_from = Vector2(0.5, 0.5)
+		tex.fill_to = Vector2(1.0, 0.5)
+		tex.width = 64
+		tex.height = 64
+		_smoke_mat = StandardMaterial3D.new()
+		_smoke_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_smoke_mat.vertex_color_use_as_albedo = true
+		_smoke_mat.albedo_texture = tex
+		_smoke_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		_smoke_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _smoke_mat
+
+
 func make_smoke(amount: int, lifetime: float, size: float) -> CPUParticles3D:
 	var p = CPUParticles3D.new()
 	p.amount = amount
@@ -655,16 +680,10 @@ func make_smoke(amount: int, lifetime: float, size: float) -> CPUParticles3D:
 	p.emitting = false
 	p.local_coords = false
 	p.gravity = Vector3(0, 0.5, 0)
-	var mesh = SphereMesh.new()
-	mesh.radius = size
-	mesh.height = size * 2.0
-	mesh.radial_segments = 8
-	mesh.rings = 4
-	var mat = StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.vertex_color_use_as_albedo = true
-	mesh.material = mat
+	# Miękki obłok: płaski kwadrat zawsze zwrócony do kamery z rozmytym kółkiem
+	var mesh = QuadMesh.new()
+	mesh.size = Vector2.ONE * size * 3.0
+	mesh.material = smoke_material()
 	p.mesh = mesh
 	var ramp = Gradient.new()
 	ramp.set_color(0, Color(1, 1, 1, 0.85))
