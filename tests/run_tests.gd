@@ -417,6 +417,26 @@ func test_garage_scene():
 		Progression.claim_daily(dd, d)
 	check(dd["streak"] == Progression.DAILY_KEY_DAY and dd["keys"] == 1, "7. dzień daje klucz")
 	check(Progression.claim_daily(dd, 1012)["streak"] == 1, "po 7 dniach cykl od nowa")
+	# Kontrakty
+	var cd = Progression.new_save()
+	var crng = RandomNumberGenerator.new()
+	crng.seed = 5
+	Progression.ensure_contract(cd, crng)
+	var c0 = cd["contract"]
+	check(not c0.is_empty() and Progression.contract_text(c0).contains("/"), "kontrakt jest losowany i ma postęp")
+	var stat = Progression.CONTRACTS[c0["key"]]["stat"]
+	check(Progression.update_contract(cd, {stat: 1}, crng).is_empty() and cd["contract"]["progress"] == 1, "postęp kontraktu sumuje się między przejazdami")
+	var cbtc = cd["btc"]
+	var reward = c0["reward"]
+	var finished = Progression.update_contract(cd, {stat: c0["goal"]}, crng)
+	check(not finished.is_empty() and cd["btc"] == cbtc + reward and cd["contract"]["key"] != c0["key"], "wykonany kontrakt wypłaca BTC i losuje nowy")
+	Progression.write_save(cd, "user://test_missions.cfg")
+	check(Progression.load_save("user://test_missions.cfg")["contract"]["key"] == cd["contract"]["key"], "kontrakt jest zapisywany")
+	# Trasa dnia
+	var dr = Progression.new_save()
+	check(Progression.finish_daily_route(dr, 500, 1000) == Progression.DAILY_ROUTE_BONUS and dr["daily_best"] == 1000, "pierwsza trasa dnia daje bonus")
+	check(Progression.finish_daily_route(dr, 500, 800) == 0 and dr["daily_best"] == 1000, "rekord dnia się trzyma, bonus raz dziennie")
+	check(Progression.daily_seed(500) == Progression.daily_seed(500) and Progression.daily_seed(500) != Progression.daily_seed(501), "trasa dnia: ten sam układ w danym dniu")
 	var goal = Progression.next_car_goal(Progression.new_save())
 	check(goal["key"] == "iskra_gti" and goal["missing"] == 500, "cel: najtańsze nieposiadane auto")
 	Progression.write_save(dd, "user://test_missions.cfg")
@@ -449,6 +469,7 @@ func test_game_scene():
 	root.add_child(main)
 	await process_frame
 	main._next_chase = 1e9 # pościg sprawdzamy osobno
+	main.events_enabled = false # zdarzenia drogowe sprawdzamy osobno
 	main.toggle_pause()
 	check(main.get_tree().paused and main.pause_panel.visible, "pauza zatrzymuje grę")
 	var psnd = main.find_child("PauseSound", true, false)
@@ -507,8 +528,10 @@ func test_game_scene():
 		obs["node"].queue_free()
 	main.obstacles.clear()
 	await test_powerups_and_police(main)
+	clear_road(main)
 
 	# Wyprzedzenie na styk: auto jedzie na naszym pasie, w ostatniej chwili zmiana pasa
+	check(not main.is_game_over, "gra trwa przed testem wyprzedzenia na styk")
 	var nm_before = main.near_misses
 	var lane_now = lambo.lane
 	main.spawn_obstacle("car", lane_now, -30.0)
@@ -549,6 +572,7 @@ func test_game_scene():
 
 
 func clear_road(main):
+	main._distance_since_row = -150.0 # chwilę bez nowych losowych rzędów (stabilne testy)
 	for obs in main.obstacles:
 		obs["node"].queue_free()
 	main.obstacles.clear()
@@ -656,7 +680,7 @@ func test_powerups_and_police(main):
 	clear_road(main)
 
 	# Pieszy przechodzi w poprzek; z nitro odskakuje zamiast wypadku
-	var walker = main.spawn_static("person", 0, -60.0, main.make_person(), Logic.PERSON_SIZE)
+	var walker = main.spawn_static("person", 0, -60.0, main.Props.make_person(main.rng), Logic.PERSON_SIZE)
 	walker["dir"] = 1
 	walker["state"] = "cross"
 	walker["phase"] = 0.0
@@ -665,7 +689,7 @@ func test_powerups_and_police(main):
 		await physics_frame
 	check(walker["node"].position.x > x0, "pieszy idzie w poprzek drogi")
 	clear_road(main)
-	var jogger = main.spawn_static("person", lambo.lane, -8.0, main.make_person(), Logic.PERSON_SIZE)
+	var jogger = main.spawn_static("person", lambo.lane, -8.0, main.Props.make_person(main.rng), Logic.PERSON_SIZE)
 	jogger["dir"] = 1
 	jogger["state"] = "cross"
 	jogger["phase"] = 0.0

@@ -25,6 +25,7 @@ var keys_label: Label
 var missions_label: Label
 var sound_btn: Button
 var quality_btn: Button
+var daily_btn: Button
 var class_badge: Label
 var status_label: Label
 var stat_bars: Dictionary
@@ -192,9 +193,9 @@ func build_ui():
 	# Ustawienia: dźwięk i jakość grafiki (małe przełączniki pod misjami)
 	var toggles = HBoxContainer.new()
 	toggles.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	toggles.offset_left = 110
-	toggles.offset_right = -110
-	toggles.offset_top = 340
+	toggles.offset_left = 100
+	toggles.offset_right = -100
+	toggles.offset_top = 372
 	toggles.alignment = BoxContainer.ALIGNMENT_CENTER
 	toggles.add_theme_constant_override("separation", 10)
 	menu.add_child(toggles)
@@ -202,6 +203,9 @@ func build_ui():
 	toggles.add_child(sound_btn)
 	quality_btn = small_toggle("QualityToggle", toggle_quality)
 	toggles.add_child(quality_btn)
+	daily_btn = small_toggle("DailyRoute", start_daily_route)
+	daily_btn.add_theme_color_override("font_color", Color(1.0, 0.85, 0.3))
+	toggles.add_child(daily_btn)
 
 	# Karta auta: klasa, nazwa, paski parametrów, pozycja na liście
 	var card = PanelContainer.new()
@@ -347,9 +351,13 @@ func refresh():
 	var lines = "MISJE:"
 	for m in data["missions"]:
 		lines += "\n• %s  (₿ %d)" % [Progression.mission_text(m), m["reward"]]
+	Progression.ensure_contract(data, mrng)
+	lines += "\nKONTRAKT: " + Progression.contract_text(data["contract"])
 	missions_label.text = lines
 	sound_btn.text = "DŹWIĘK: " + ("WŁ" if data["sound"] else "WYŁ")
-	quality_btn.text = "GRAFIKA: " + ("WYSOKA" if data["quality"] == "high" else "NISKA")
+	quality_btn.text = "GRAFIKA: " + ("WYS." if data["quality"] == "high" else "NISKA")
+	var today_best = data["daily_best"] if data["daily_best_day"] == Progression.today() else 0
+	daily_btn.text = "TRASA DNIA" + ("  %d" % today_best if today_best > 0 else "  +₿%d" % Progression.DAILY_ROUTE_BONUS)
 	car_name_label.text = info["name"]
 	class_badge.text = info["class"]
 	class_badge.get_parent().add_theme_stylebox_override("panel", panel_style(CLASS_COLORS[info["class"]], 0))
@@ -439,6 +447,12 @@ func build_shop_list():
 
 func start_game():
 	get_tree().change_scene_to_file(GAME_SCENE)
+
+
+# Trasa dnia: ten sam układ drogi przez cały dzień, autem wybranym w garażu
+func start_daily_route():
+	Progression.daily_run = true
+	start_game()
 
 
 # Strzałki: przegląd całej drabinki aut, także tych jeszcze niekupionych
@@ -592,7 +606,7 @@ func small_toggle(node_name: String, callback: Callable) -> Button:
 	var b = Button.new()
 	b.name = node_name
 	b.custom_minimum_size = Vector2(0, 56)
-	b.add_theme_font_size_override("font_size", 18)
+	b.add_theme_font_size_override("font_size", 17)
 	b.add_theme_stylebox_override("normal", panel_style(Color(0.14, 0.15, 0.2, 0.9), 1, Color(0.4, 0.4, 0.5)))
 	b.add_theme_stylebox_override("hover", panel_style(Color(0.2, 0.21, 0.27, 0.9), 1, Color(0.5, 0.5, 0.6)))
 	b.add_theme_stylebox_override("pressed", panel_style(Color(0.1, 0.1, 0.14, 0.9), 1, Color(0.4, 0.4, 0.5)))

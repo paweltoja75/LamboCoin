@@ -4,6 +4,8 @@ extends Node3D
 # Dzień: gęsty ruch. Noc: mniej aut, ale szybkie i zmieniają pasy (z kierunkowskazem).
 
 const Logic = preload("res://lane_logic.gd")
+const Props = preload("res://props.gd")
+const Scenery = preload("res://scenery.gd")
 const Models = preload("res://models.gd")
 const Progression = preload("res://progression.gd")
 const CarModels = preload("res://car_models.gd")
@@ -59,9 +61,14 @@ var powerups = [] # [Node3D] - latające Tesle do zebrania
 var scenery = [] # paski na jezdni, latarnie i budynki, zawijane w pętli
 var _distance_since_row = 0.0
 var _works_rows_left = 0
+var events_enabled = true # roboty/bramki/piesi losowo (testy wyłączają)
 var _works_lane = 0
 var _road_step = 0.0
 var tolls_passed = 0
+var distance_m = 0.0
+var daily_route = false
+var contract_done = {}
+var daily_bonus = 0
 var _rows_spawned = 0
 var _sky_lane = 1
 var _was_night = false
@@ -173,6 +180,11 @@ var coin_sound: AudioStreamPlayer
 
 func _ready():
 	rng.randomize()
+	daily_route = Progression.daily_run
+	Progression.daily_run = false
+	if daily_route:
+		# Trasa dnia: ten sam ciąg losowań (układ aut, zdarzeń) przez cały dzień
+		rng.seed = Progression.daily_seed(Progression.today())
 	save_data = Progression.load_save(save_path)
 	Progression.apply_sound(save_data)
 	Progression.apply_quality(save_data, get_viewport())
@@ -514,7 +526,7 @@ func setup_road():
 	while z > SPAWN_Z - LAMP_SPACING:
 		for side in [-1, 1]:
 			var lamp = Models.street_lamp(side)
-			set_visibility_range(lamp, 110.0)
+			Scenery.set_visibility_range(lamp, 110.0)
 			lamp.position = Vector3(side * (road_width * 0.5 + SHOULDER + 0.9), 0, z)
 			add_child(lamp)
 			scenery.append({"node": lamp, "spacing": LAMP_SPACING, "kind": "deco"})
@@ -527,125 +539,12 @@ func town() -> Dictionary:
 
 
 # Drzewo w stylu miasta: iglaste/liściaste, palma, sakura, okrągłe
-# Daleko za mgłą drobiazgi nie są rysowane (odległość od kamery).
-func set_visibility_range(node: Node, dist: float):
-	for c in node.find_children("*", "GeometryInstance3D", true, false):
-		(c as GeometryInstance3D).visibility_range_end = dist
-
-
 func make_tree(side: int, z: float) -> Node3D:
-	var paved = Logic.LANE_WIDTH * Logic.LANE_COUNT + 1.2 + SHOULDER * 2.0
-	var tree = Node3D.new()
-	tree.position = Vector3(side * rng.randf_range(paved * 0.5 + 2.5, paved * 0.5 + 6.0), 0, z + rng.randf_range(-2, 2))
-	var sc = rng.randf_range(0.8, 1.3)
-	tree.scale = Vector3(sc, sc, sc)
-	var kind = town()["trees"]
-	if kind == "mixed":
-		kind = "pine" if rng.randf() < 0.5 else "round"
-	var trunk = Models.material(Color(0.3, 0.2, 12.0 / 100.0), 0.0, 0.9)
-	match kind:
-		"palm":
-			tree.add_child(Models.instance(Models.cylinder(0.14, 5.0, 6), Models.material(Color(0.5, 0.38, 0.22), 0.0, 0.9), Vector3(0, 2.5, 0)))
-			var leaf = Models.material(Color(0.2, 0.5, 0.15), 0.0, 0.8)
-			for k in range(6):
-				var frond = Models.instance(Models.box(Vector3(0.35, 0.06, 2.4)), leaf, Vector3(0, 5.0, 0))
-				frond.rotation = Vector3(-0.5, k * TAU / 6.0, 0)
-				frond.position += Vector3(sin(k * TAU / 6.0), -0.3, cos(k * TAU / 6.0)) * 0.9
-				tree.add_child(frond)
-		"pine":
-			var crown = CylinderMesh.new()
-			crown.top_radius = 0.0
-			crown.bottom_radius = 1.4
-			crown.height = 4.2
-			crown.radial_segments = 8
-			tree.add_child(Models.instance(Models.cylinder(0.16, 1.6, 6), trunk, Vector3(0, 0.8, 0)))
-			tree.add_child(Models.instance(crown, Models.material(Color(0.14, 0.32, 0.14), 0.0, 0.9), Vector3(0, 3.4, 0)))
-		_:
-			var ball = SphereMesh.new()
-			ball.radius = 1.6
-			ball.height = 3.0
-			ball.radial_segments = 8
-			ball.rings = 4
-			var c = Color(1.0, 0.65, 0.8) if kind == "sakura" else Color(0.24, 0.42, 0.16)
-			tree.add_child(Models.instance(Models.cylinder(0.16, 1.6, 6), trunk, Vector3(0, 0.8, 0)))
-			tree.add_child(Models.instance(ball, Models.material(c, 0.0, 0.9), Vector3(0, 2.9, 0)))
-	set_visibility_range(tree, 120.0)
-	return tree
-
-
-# Najwyższy punkt wszystkich siatek węzła (w jego układzie, bez obrotu).
-func mesh_top(node: Node3D) -> float:
-	var top = 0.0
-	for c in node.find_children("*", "MeshInstance3D", true, false):
-		var mi = c as MeshInstance3D
-		if mi.mesh:
-			var t = mi.transform
-			var p = mi.get_parent()
-			while p != node and p is Node3D:
-				t = (p as Node3D).transform * t
-				p = p.get_parent()
-			top = maxf(top, (t * mi.mesh.get_aabb()).end.y)
-	return top if top > 0.0 else 20.0
-
-
-var _sign_back: StandardMaterial3D
-
-# Neon na dachu: ciemna tablica na dwóch słupkach + świecący napis, zwrócony w stronę drogi.
-func roof_sign(text: String, neon: Color, top: float, yaw: float) -> Node3D:
-	if _sign_back == null:
-		_sign_back = StandardMaterial3D.new()
-		_sign_back.albedo_color = Color(0.06, 0.06, 0.08)
-		_sign_back.roughness = 0.6
-	var root = Node3D.new()
-	root.position.y = top
-	root.rotation.y = yaw
-	var w = text.length() * 1.25 + 2.0
-	var back = MeshInstance3D.new()
-	var box = BoxMesh.new()
-	box.size = Vector3(w, 3.0, 0.3)
-	back.mesh = box
-	back.material_override = _sign_back
-	back.position.y = 3.2
-	back.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(back)
-	for x in [-w * 0.35, w * 0.35]:
-		var post = MeshInstance3D.new()
-		var pm = BoxMesh.new()
-		pm.size = Vector3(0.25, 1.8, 0.25)
-		post.mesh = pm
-		post.material_override = _sign_back
-		post.position = Vector3(x, 0.9, 0)
-		root.add_child(post)
-	var board = Label3D.new()
-	board.text = text
-	board.pixel_size = 0.018
-	board.font_size = 110
-	board.outline_size = 0
-	board.modulate = neon * 1.6
-	board.position = Vector3(0, 3.2, 0.17)
-	root.add_child(board)
-	return root
+	return Scenery.make_tree(rng, town(), side, z, SHOULDER)
 
 
 func make_building(side: int, z: float) -> Node3D:
-	var t = town()
-	var signs = t["signs"]
-	var text = signs[rng.randi_range(0, signs.size() - 1)] if rng.randf() < 0.3 else ""
-	var neons = t["neons"]
-	var neon = neons[rng.randi_range(0, neons.size() - 1)]
-	var types = t["types"]
-	var key = types[rng.randi_range(0, types.size() - 1)]
-	var b: Node3D
-	if BuildingModels.exists(key):
-		# Budynek z Blendera (prawdziwe okna, gzymsy, balkony, dachy)
-		b = BuildingModels.make(key, t["walls"][rng.randi_range(0, t["walls"].size() - 1)], neon)
-		b.rotation.y = PI * 0.5 if rng.randf() < 0.5 else 0.0
-		if text != "":
-			b.add_child(roof_sign(text, neon, mesh_top(b) , -b.rotation.y - side * 0.4))
-	else:
-		b = Models.building(rng, t["walls"], neon, text, t["height"].x, t["height"].y)
-	b.position = Vector3(side * rng.randf_range(17.0, 21.0), 0, z + rng.randf_range(-1.5, 1.5))
-	return b
+	return Scenery.make_building(rng, town(), side, z)
 
 
 func setup_city():
@@ -1119,6 +1018,8 @@ func _tick(delta):
 		camera.boost = 1.0
 	var road_step = step * flow
 	_road_step = road_step
+	if not is_game_over:
+		distance_m += road_step
 	lambo.ground_speed = game_speed * flow
 	camera.speed_ratio = (game_speed - START_SPEED) / (MAX_SPEED - START_SPEED)
 	effects.set_speed(1.0 if lambo.nitro_left > 0.0 or space_left > 0.0 else camera.speed_ratio)
@@ -1709,6 +1610,7 @@ func _notification(what):
 
 
 func restart():
+	Progression.daily_run = daily_route
 	get_tree().reload_current_scene()
 
 
@@ -1732,7 +1634,7 @@ func spawn_row(z: float):
 	if _jam_rows_left > 0 or (not night and _rows_spawned > 10 and not chasing and not drifting and rng.randf() < Logic.JAM_CHANCE):
 		spawn_jam_row(z)
 		return
-	if not night and not chasing and not drifting and not is_drift_time() and _rows_spawned > 12:
+	if events_enabled and not night and not chasing and not drifting and not is_drift_time() and _rows_spawned > 12:
 		if _rows_spawned % Logic.TOLL_EVERY == 0:
 			spawn_toll_row(z)
 			return
@@ -1757,7 +1659,7 @@ func spawn_row(z: float):
 			spawn_obstacle("car", lane, z)
 
 	var free = Logic.free_lanes(blocked)
-	if not night and not drifting and blocked.size() == 1 and _rows_spawned > 6 and rng.randf() < Logic.PEDESTRIAN_CHANCE:
+	if events_enabled and not night and not drifting and blocked.size() == 1 and _rows_spawned > 6 and rng.randf() < Logic.PEDESTRIAN_CHANCE:
 		spawn_pedestrian(z - 6.0)
 	if can_spawn_powerup() and rng.randf() < Logic.POWERUP_CHANCE:
 		spawn_powerup(free[rng.randi_range(0, free.size() - 1)], z + 8.0, Logic.pick_powerup(rng))
@@ -2159,7 +2061,7 @@ func spawn_obstacle(kind: String, lane: int, z: float, model: String = "") -> Di
 			mult = Logic.NIGHT_SPEED_MULT
 	else:
 		size = Logic.BARRIER_SIZE
-		node = make_barrier()
+		node = Props.make_barrier()
 	node.position = Vector3(Logic.lane_x(lane), 0, z)
 	if kind == "car":
 		var blob = blob_shadow_mesh()
@@ -2171,23 +2073,6 @@ func spawn_obstacle(kind: String, lane: int, z: float, model: String = "") -> Di
 		"brake_t": 0.0, "brake_checked": false, "hazard": false}
 	obstacles.append(obs)
 	return obs
-
-
-# Bariera drogowa w biało-czerwone pasy ("czerwona świeca")
-func make_barrier() -> Node3D:
-	var node = Node3D.new()
-	var s = Logic.BARRIER_SIZE
-	var red = Models.material(Color(0.9, 0.1, 0.12), 0.0, 0.5, 0.6)
-	var white = Models.material(Color(0.95, 0.95, 0.95), 0.0, 0.5, 0.3)
-	var stripe_w = s.x / 5.0
-	for i in range(5):
-		var mat = red if i % 2 == 0 else white
-		node.add_child(Models.instance(Models.box(Vector3(stripe_w, 0.35, s.z * 0.5)), mat, Vector3(-s.x * 0.5 + stripe_w * (i + 0.5), s.y - 0.2, 0)))
-	var leg = Models.material(Color(0.2, 0.2, 0.22), 0.6, 0.4)
-	for side in [-1, 1]:
-		node.add_child(Models.instance(Models.box(Vector3(0.12, s.y, 0.5)), leg, Vector3(side * (s.x * 0.5 - 0.2), s.y * 0.5, 0)))
-	node.add_child(Models.instance(Models.box(Vector3(0.2, 0.2, 0.2)), Models.material(Color(1, 0.6, 0), 0.0, 0.5, 4.0), Vector3(0, s.y + 0.1, 0)))
-	return node
 
 
 # value: ile BTC daje (1 = moneta, 5 = złota sztabka)
@@ -2334,7 +2219,17 @@ func crash(hit: Dictionary = {}):
 	btc_earned = Progression.finish_run(save_data, coins_collected, score, keys_collected)
 	var done = Progression.complete_missions(save_data, {"overtake": overtaken, "coins": coins_collected, "near": near_misses,
 		"escape": escapes, "score": score, "keys": keys_collected}, rng)
+	contract_done = Progression.update_contract(save_data, {"distance": distance_m, "overtake": overtaken, "escape": escapes,
+		"tolls": tolls_passed, "near": near_misses}, rng)
+	if daily_route:
+		daily_bonus = Progression.finish_daily_route(save_data, Progression.today(), score)
 	var mission_text = ""
+	if not contract_done.is_empty():
+		mission_bonus += contract_done["reward"]
+		mission_text += "\nKONTRAKT WYKONANY!  +%d BTC" % contract_done["reward"] + ("  +%d klucz" % contract_done["keys"] if contract_done["keys"] > 0 else "")
+	if daily_route:
+		mission_bonus += daily_bonus
+		mission_text += "\nTRASA DNIA: rekord dnia %d%s" % [save_data["daily_best"], ("  +%d BTC" % daily_bonus) if daily_bonus > 0 else ""]
 	for m in done:
 		mission_bonus += m["reward"]
 		mission_text += "\nMISJA: %s  +%d BTC" % [Progression.mission_text(m), m["reward"]]
@@ -2405,12 +2300,12 @@ func spawn_roadworks_row(z: float):
 		_works_rows_left = Logic.ROADWORKS_ROWS
 		_works_lane = rng.randi_range(0, Logic.LANE_COUNT - 1)
 		show_phase_message("ROBOTY DROGOWE! Pas zamknięty", Color(1.0, 0.6, 0.1))
-		var sign_obs = spawn_static("cone", _works_lane, z + 6.0, make_works_sign(), Vector3(1.6, 2.2, 0.4))
+		var sign_obs = spawn_static("cone", _works_lane, z + 6.0, Props.make_works_sign(), Vector3(1.6, 2.2, 0.4))
 		sign_obs["hazard"] = false
 	_works_rows_left -= 1
 	var gap = row_gap() / Logic.CONES_PER_ROW
 	for k in range(Logic.CONES_PER_ROW):
-		spawn_static("cone", _works_lane, z - k * gap, make_cone(), Logic.CONE_SIZE)
+		spawn_static("cone", _works_lane, z - k * gap, Props.make_cone(), Logic.CONE_SIZE)
 	# Na jednym z pozostałych pasów czasem auto; zawsze zostaje wolny pas
 	var others = [0, 1, 2]
 	others.erase(_works_lane)
@@ -2426,12 +2321,12 @@ func spawn_roadworks_row(z: float):
 func spawn_toll_row(z: float):
 	var open = Logic.toll_open_lane(rng)
 	show_phase_message("BRAMKI! Jedź na zielone", Color(0.4, 1.0, 0.5))
-	var gantry = make_toll_gantry(open)
+	var gantry = Props.make_toll_gantry(open)
 	var g = spawn_static("toll_gate", open, z, gantry, Vector3.ZERO)
 	g["passed"] = false
 	for lane in range(Logic.LANE_COUNT):
 		if lane != open:
-			spawn_static("barrier", lane, z + 0.1, make_toll_arm(), Logic.BARRIER_SIZE)
+			spawn_static("barrier", lane, z + 0.1, Props.make_toll_arm(), Logic.BARRIER_SIZE)
 	_distance_since_row = -8.0
 
 
@@ -2439,7 +2334,7 @@ func spawn_toll_row(z: float):
 func spawn_pedestrian(z: float):
 	var side = -1 if rng.randf() < 0.5 else 1
 	var start_x = side * (Logic.LANE_WIDTH * 1.5 + 1.5)
-	var node = make_person()
+	var node = Props.make_person(rng)
 	var obs = spawn_static("person", Logic.nearest_lane(start_x), z, node, Logic.PERSON_SIZE)
 	node.position.x = start_x
 	obs["dir"] = -side
@@ -2479,103 +2374,3 @@ func spawn_static(kind: String, lane: int, z: float, node: Node3D, size: Vector3
 	return obs
 
 
-func make_cone() -> Node3D:
-	var n = Node3D.new()
-	var orange = Models.material(Color(1.0, 0.42, 0.05), 0.0, 0.6, 0.4)
-	var white = Models.material(Color(0.95, 0.95, 0.95), 0.0, 0.5, 0.6)
-	var cone = CylinderMesh.new()
-	cone.top_radius = 0.04
-	cone.bottom_radius = 0.24
-	cone.height = 0.75
-	cone.radial_segments = 10
-	n.add_child(Models.instance(cone, orange, Vector3(0, 0.42, 0)))
-	n.add_child(Models.instance(Models.cylinder(0.17, 0.1, 10), white, Vector3(0, 0.5, 0)))
-	n.add_child(Models.instance(Models.box(Vector3(0.55, 0.05, 0.55)), Models.material(Color(0.1, 0.1, 0.1), 0.0, 0.8), Vector3(0, 0.025, 0)))
-	n.scale = Vector3.ONE * 1.3
-	return n
-
-
-func make_works_sign() -> Node3D:
-	var n = Node3D.new()
-	var yellow = Models.material(Color(1.0, 0.75, 0.05), 0.0, 0.5, 0.8)
-	var dark = Models.material(Color(0.15, 0.15, 0.17), 0.5, 0.5)
-	n.add_child(Models.instance(Models.box(Vector3(1.5, 1.1, 0.08)), yellow, Vector3(0, 1.5, 0)))
-	for side in [-1, 1]:
-		n.add_child(Models.instance(Models.box(Vector3(0.08, 1.0, 0.08)), dark, Vector3(side * 0.6, 0.5, 0)))
-	var l = Label3D.new()
-	n.scale = Vector3.ONE * 1.5
-	l.text = "ROBOTY\n>>>"
-	l.font_size = 64
-	l.pixel_size = 0.008
-	l.modulate = Color(0.05, 0.05, 0.05)
-	l.outline_size = 0
-	l.position = Vector3(0, 1.5, 0.05)
-	n.add_child(l)
-	# migające światło ostrzegawcze
-	n.add_child(Models.instance(Models.box(Vector3(0.2, 0.2, 0.2)), Models.material(Color(1, 0.6, 0), 0.0, 0.5, 4.0), Vector3(0, 2.15, 0)))
-	return n
-
-
-# Brama z daszkiem nad całą drogą; nad otwartym pasem zielone światło, nad zamkniętymi czerwone.
-func make_toll_gantry(open_lane: int) -> Node3D:
-	var n = Node3D.new()
-	var grey = Models.material(Color(0.75, 0.77, 0.8), 0.6, 0.4)
-	var roof_w = Logic.LANE_WIDTH * Logic.LANE_COUNT + 2.0
-	# węzeł stoi na środku otwartego pasa; daszek nad całą drogą
-	var cx = -Logic.lane_x(open_lane)
-	n.add_child(Models.instance(Models.box(Vector3(roof_w, 0.5, 3.0)), grey, Vector3(cx, 5.2, 0)))
-	for i in [0, Logic.LANE_COUNT]:
-		var x = cx + Logic.lane_x(0) - Logic.LANE_WIDTH * 0.5 + i * Logic.LANE_WIDTH + (-0.6 if i == 0 else 0.6)
-		n.add_child(Models.instance(Models.box(Vector3(0.5, 5.0, 1.2)), grey, Vector3(x, 2.5, 0)))
-	for lane in range(Logic.LANE_COUNT):
-		var col = Color(0.1, 1.0, 0.3) if lane == open_lane else Color(1.0, 0.1, 0.1)
-		n.add_child(Models.instance(Models.box(Vector3(0.7, 0.4, 0.1)), Models.material(col, 0.0, 0.5, 4.0),
-			Vector3(cx + Logic.lane_x(lane), 4.7, 1.55)))
-	var l = Label3D.new()
-	l.text = "BRAMKI  ₿"
-	l.font_size = 96
-	l.pixel_size = 0.012
-	l.modulate = Color(1.0, 0.85, 0.2)
-	l.position = Vector3(cx, 5.2, 1.55)
-	n.add_child(l)
-	return n
-
-
-# Szlaban zamkniętej bramki (biało-czerwony), można go przeskoczyć jak barierę.
-func make_toll_arm() -> Node3D:
-	var n = Node3D.new()
-	var red = Models.material(Color(0.9, 0.1, 0.12), 0.0, 0.5, 0.6)
-	var white = Models.material(Color(0.95, 0.95, 0.95), 0.0, 0.5, 0.3)
-	for i in range(6):
-		n.add_child(Models.instance(Models.box(Vector3(0.45, 0.14, 0.14)), red if i % 2 == 0 else white, Vector3(-1.2 + i * 0.45 + 0.1, 0.75, 0)))
-	n.add_child(Models.instance(Models.box(Vector3(0.3, 0.9, 0.3)), Models.material(Color(0.2, 0.2, 0.22), 0.5, 0.5), Vector3(-1.35, 0.45, 0)))
-	return n
-
-
-# Pieszy w dresie: tułów, głowa, dwie nogi (machają w biegu).
-func make_person() -> Node3D:
-	var n = Node3D.new()
-	var suits = [Color(0.9, 0.2, 0.5), Color(0.2, 0.5, 1.0), Color(1.0, 0.8, 0.1), Color(0.3, 0.85, 0.4)]
-	var suit = Models.material(suits[rng.randi_range(0, suits.size() - 1)], 0.0, 0.7)
-	var skin = Models.material(Color(0.95, 0.75, 0.6), 0.0, 0.8)
-	var dark = Models.material(Color(0.15, 0.15, 0.2), 0.0, 0.8)
-	var body = CapsuleMesh.new()
-	body.radius = 0.22
-	body.height = 0.8
-	n.add_child(Models.instance(body, suit, Vector3(0, 1.25, 0)))
-	var head = SphereMesh.new()
-	head.radius = 0.15
-	head.height = 0.3
-	n.add_child(Models.instance(head, skin, Vector3(0, 1.78, 0)))
-	var legs = []
-	for side in [-1, 1]:
-		var hip = Node3D.new()
-		hip.position = Vector3(side * 0.1, 0.88, 0)
-		hip.set_meta("dir", side)
-		hip.add_child(Models.instance(Models.box(Vector3(0.13, 0.85, 0.15)), dark, Vector3(0, -0.42, 0)))
-		n.add_child(hip)
-		legs.append(hip)
-	for side in [-1, 1]:
-		n.add_child(Models.instance(Models.box(Vector3(0.1, 0.55, 0.1)), suit, Vector3(side * 0.28, 1.2, 0)))
-	n.set_meta("legs", legs)
-	return n
