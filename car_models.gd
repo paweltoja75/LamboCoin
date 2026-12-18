@@ -86,6 +86,21 @@ static func _apply_env(mat: ShaderMaterial):
 	mat.set_shader_parameter("ground_color", _env[2])
 
 
+# Auta w ruchu: drobne części znikają z daleka (mniej wywołań rysowania na telefonie).
+# Z daleka i tak mają po kilka pikseli. Odległość liczona od kamery.
+const LOD_DETAIL = 45.0
+const LOD_WHEELS = 75.0
+
+static func add_lod(car: Node3D):
+	for c in car.find_children("*", "MeshInstance3D", true, false):
+		var mi = c as MeshInstance3D
+		var n = str(mi.name)
+		if n.begins_with("Wheel"):
+			mi.visibility_range_end = LOD_WHEELS
+		elif n in ["Aero", "Chrome", "Plate", "Trim", "Blinker_L", "Blinker_R"]:
+			mi.visibility_range_end = LOD_DETAIL
+
+
 static func wheels(car: Node3D) -> Array:
 	var result = []
 	for n in WHEEL_NAMES:

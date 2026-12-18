@@ -509,6 +509,7 @@ func setup_road():
 	while z > SPAWN_Z - LAMP_SPACING:
 		for side in [-1, 1]:
 			var lamp = Models.street_lamp(side)
+			set_visibility_range(lamp, 110.0)
 			lamp.position = Vector3(side * (road_width * 0.5 + SHOULDER + 0.9), 0, z)
 			add_child(lamp)
 			scenery.append({"node": lamp, "spacing": LAMP_SPACING, "kind": "deco"})
@@ -521,6 +522,12 @@ func town() -> Dictionary:
 
 
 # Drzewo w stylu miasta: iglaste/liściaste, palma, sakura, okrągłe
+# Daleko za mgłą drobiazgi nie są rysowane (odległość od kamery).
+func set_visibility_range(node: Node, dist: float):
+	for c in node.find_children("*", "GeometryInstance3D", true, false):
+		(c as GeometryInstance3D).visibility_range_end = dist
+
+
 func make_tree(side: int, z: float) -> Node3D:
 	var paved = Logic.LANE_WIDTH * Logic.LANE_COUNT + 1.2 + SHOULDER * 2.0
 	var tree = Node3D.new()
@@ -557,6 +564,7 @@ func make_tree(side: int, z: float) -> Node3D:
 			var c = Color(1.0, 0.65, 0.8) if kind == "sakura" else Color(0.24, 0.42, 0.16)
 			tree.add_child(Models.instance(Models.cylinder(0.16, 1.6, 6), trunk, Vector3(0, 0.8, 0)))
 			tree.add_child(Models.instance(ball, Models.material(c, 0.0, 0.9), Vector3(0, 2.9, 0)))
+	set_visibility_range(tree, 120.0)
 	return tree
 
 
@@ -1941,6 +1949,7 @@ func make_carrier() -> Node3D:
 			var key = CarModels.TRAFFIC_CARS[rng.randi_range(0, CarModels.TRAFFIC_CARS.size() - 1)]
 			if CarModels.exists(key):
 				var car = CarModels.make(key, DAY_CAR_COLORS[rng.randi_range(0, DAY_CAR_COLORS.size() - 1)], 3.6)
+				CarModels.add_lod(car)
 				car.position = Vector3(0, 0.88, -Logic.CARRIER_LENGTH * 0.5 + 4.6 + k * 4.0)
 				c.add_child(car)
 		return c
@@ -1976,6 +1985,7 @@ func make_carrier() -> Node3D:
 		var key = CarModels.TRAFFIC_CARS[rng.randi_range(0, CarModels.TRAFFIC_CARS.size() - 1)]
 		if CarModels.exists(key):
 			var car = CarModels.make(key, DAY_CAR_COLORS[rng.randi_range(0, DAY_CAR_COLORS.size() - 1)], 3.6)
+			CarModels.add_lod(car)
 			car.position = Vector3(0, 0.88, -L * 0.5 + 4.6 + k * 4.0)
 			n.add_child(car)
 	_truck_wheels(n, [-L * 0.5 + 1.2, 1.0, 2.2, L * 0.5 - 1.0])
@@ -2081,6 +2091,7 @@ func spawn_obstacle(kind: String, lane: int, z: float, model: String = "") -> Di
 		var key = pool[rng.randi_range(0, pool.size() - 1)]
 		if CarModels.exists(key):
 			node = CarModels.make(key, color, size.z)
+			CarModels.add_lod(node)
 			blinkers = CarModels.blinkers(node)
 			wheels = CarModels.wheels(node)
 		else:
