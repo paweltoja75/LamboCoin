@@ -59,6 +59,7 @@ var powerups = [] # [Node3D] - latające Tesle do zebrania
 var scenery = [] # paski na jezdni, latarnie i budynki, zawijane w pętli
 var _distance_since_row = 0.0
 var _works_rows_left = 0
+var events_enabled = true # roboty/bramki/piesi losowo (testy wyłączają)
 var _works_lane = 0
 var _road_step = 0.0
 var tolls_passed = 0
@@ -1732,7 +1733,7 @@ func spawn_row(z: float):
 	if _jam_rows_left > 0 or (not night and _rows_spawned > 10 and not chasing and not drifting and rng.randf() < Logic.JAM_CHANCE):
 		spawn_jam_row(z)
 		return
-	if not night and not chasing and not drifting and not is_drift_time() and _rows_spawned > 12:
+	if events_enabled and not night and not chasing and not drifting and not is_drift_time() and _rows_spawned > 12:
 		if _rows_spawned % Logic.TOLL_EVERY == 0:
 			spawn_toll_row(z)
 			return
@@ -1757,7 +1758,7 @@ func spawn_row(z: float):
 			spawn_obstacle("car", lane, z)
 
 	var free = Logic.free_lanes(blocked)
-	if not night and not drifting and blocked.size() == 1 and _rows_spawned > 6 and rng.randf() < Logic.PEDESTRIAN_CHANCE:
+	if events_enabled and not night and not drifting and blocked.size() == 1 and _rows_spawned > 6 and rng.randf() < Logic.PEDESTRIAN_CHANCE:
 		spawn_pedestrian(z - 6.0)
 	if can_spawn_powerup() and rng.randf() < Logic.POWERUP_CHANCE:
 		spawn_powerup(free[rng.randi_range(0, free.size() - 1)], z + 8.0, Logic.pick_powerup(rng))

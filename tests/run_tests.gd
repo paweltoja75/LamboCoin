@@ -449,6 +449,7 @@ func test_game_scene():
 	root.add_child(main)
 	await process_frame
 	main._next_chase = 1e9 # pościg sprawdzamy osobno
+	main.events_enabled = false # zdarzenia drogowe sprawdzamy osobno
 	main.toggle_pause()
 	check(main.get_tree().paused and main.pause_panel.visible, "pauza zatrzymuje grę")
 	var psnd = main.find_child("PauseSound", true, false)
@@ -507,8 +508,10 @@ func test_game_scene():
 		obs["node"].queue_free()
 	main.obstacles.clear()
 	await test_powerups_and_police(main)
+	clear_road(main)
 
 	# Wyprzedzenie na styk: auto jedzie na naszym pasie, w ostatniej chwili zmiana pasa
+	check(not main.is_game_over, "gra trwa przed testem wyprzedzenia na styk")
 	var nm_before = main.near_misses
 	var lane_now = lambo.lane
 	main.spawn_obstacle("car", lane_now, -30.0)
@@ -549,6 +552,7 @@ func test_game_scene():
 
 
 func clear_road(main):
+	main._distance_since_row = -150.0 # chwilę bez nowych losowych rzędów (stabilne testy)
 	for obs in main.obstacles:
 		obs["node"].queue_free()
 	main.obstacles.clear()
