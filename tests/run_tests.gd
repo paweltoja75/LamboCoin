@@ -387,6 +387,11 @@ func test_garage_scene():
 	garage.browse(1)
 	check(garage.browse_key == "iskra_gti" and garage.car_name_label.text.contains("Iskra") and garage.drive_button.text.contains("500"), "strzałka pokazuje następne auto z ceną")
 	check(not garage.drive_or_buy() and garage.data["car"] == Progression.START_CAR, "bez BTC nie da się kupić auta")
+	var rich = Progression.new_save()
+	rich["btc"] = 200000
+	check(not Progression.choose_car(rich, "molsheim_16") and rich["btc"] == 200000, "hipersamochód wymaga też kluczy")
+	rich["keys"] = 5
+	check(Progression.choose_car(rich, "molsheim_16") and rich["keys"] == 0, "z kluczami hipersamochód da się kupić")
 	garage.browse(-2)
 	check(garage.browse_key == "molsheim_16" and garage.car != null, "lista aut się zawija (najdroższe auto)")
 	garage.browse(1)
@@ -599,11 +604,50 @@ func test_powerups_and_police(main):
 	for i in range(5):
 		await physics_frame
 	check(not main.chasing and main.escapes == 1 and main.coins_collected == before + Logic.POLICE_ESCAPE_BTC, "ucieczka przed policją daje BTC")
+	check(main.keys_collected >= 1, "ucieczka daje klucz")
 	for i in range(240):
 		await physics_frame
 	check(main.police.is_empty(), "radiowóz odjeżdża po ucieczce")
 	main._next_chase = 1e9
 	clear_road(main)
+
+	# Laweta z najazdem i ciężarówka: jazda po dachach, klucz na górze
+	check(Logic.surface_height("carrier", Logic.CARRIER_LENGTH * 0.5 - 0.1) < 0.1 and is_equal_approx(Logic.surface_height("carrier", 0.0), Logic.DECK_HEIGHT), "laweta: najazd zaczyna się przy ziemi, pokład na górze")
+	check(Logic.hits_vehicle("truck", Vector3(0, 0, 0), Vector3(0, 0, -7.0)) and not Logic.hits_vehicle("carrier", Vector3(0, 0, 0), Vector3(0, 0, -9.0)), "w tył ciężarówki nie da się wjechać, na najazd lawety tak")
+	main.time_alive = 5.0
+	lambo.landing_grace_left = 0.0
+	lambo.change_lane(1 - lambo.lane)
+	for i in range(20):
+		await physics_frame
+	var lane_c = lambo.lane
+	main.spawn_vehicle("carrier", lane_c, -20.0)
+	main.spawn_vehicle("truck", lane_c, -20.0 - Logic.CARRIER_LENGTH * 0.5 - Logic.CONVOY_GAP - Logic.TRUCK_LENGTH * 0.5)
+	var key = main.spawn_coin(lane_c, -20.0 - Logic.CARRIER_LENGTH * 0.5 - Logic.CONVOY_GAP - 2.0, Logic.DECK_HEIGHT + 0.7)
+	main.make_key_look(key)
+	var max_y = 0.0
+	var keys_before = main.keys_collected
+	for i in range(70):
+		await physics_frame
+		max_y = maxf(max_y, lambo.position.y)
+	check(not main.is_game_over and max_y > Logic.DECK_HEIGHT - 0.1, "auto wjeżdża po najeździe na lawetę i jedzie po dachach")
+	for i in range(90):
+		await physics_frame
+	check(main.keys_collected == keys_before + 1, "klucz na dachu ciężarówki da się zebrać")
+	check(lambo.position.y == 0.0 and not main.is_game_over, "po końcu konwoju auto zjeżdża na drogę")
+	clear_road(main)
+	# Otarcie bokiem: odbicie, uszkodzenie, ale nie koniec gry
+	var dmg = main.damage
+	var target_lane = lambo.lane + (1 if lambo.lane < 2 else -1)
+	main.spawn_obstacle("car", target_lane, 0.0)
+	var from_lane = lambo.lane
+	lambo.change_lane(target_lane - from_lane)
+	for i in range(30):
+		await physics_frame
+	check(not main.is_game_over and main.damage == dmg + 1 and lambo.lane == from_lane, "otarcie bokiem: odbicie na swój pas i uszkodzenie")
+	check(main.damage_smoke.emitting, "uszkodzone auto dymi")
+	clear_road(main)
+	main.damage = 0
+	main.update_damage_look()
 
 	# Etap DRIFT: droga wije się w zakrętach, auto jedzie bokiem, punkty za drift
 	var t_before = main.time_alive

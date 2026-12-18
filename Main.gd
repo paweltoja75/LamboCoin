@@ -24,7 +24,7 @@ const NIGHT_CAR_LATERAL_SPEED = 7.0
 # Droga i otoczenie przesuwają się szybciej niż ruch uliczny: gracz jedzie
 # ROAD_FLOW razy szybciej, niż zbliżają się auta, czyli auta jadą do przodu
 # (wolniej od Lambo), a nie stoją na jezdni. Zbliżanie aut = game_speed.
-const ROAD_FLOW = 1.6
+const ROAD_FLOW = 2.2
 
 const DAY_CAR_COLORS = [
 	Color(0.8, 0.08, 0.1), Color(0.1, 0.3, 0.85), Color(0.95, 0.95, 0.97),
@@ -97,7 +97,7 @@ const DRIFT_BTC_PER_POINTS = 120.0 # co tyle punktów driftu +1 BTC
 var headlight: SpotLight3D
 var power_label: Label
 const POLICE_COLOR = Color(0.85, 0.87, 0.9) # srebrno-biały radiowóz z niebieskim napisem
-const COIN_ROW_CHANCE = 0.5 # monety są rzadsze - mają wagę
+const COIN_ROW_CHANCE = 0.3 # monety są rzadsze - mają wagę
 const BIG_COIN_CHANCE = 0.12 # złota sztabka = 5 BTC
 const SHOULDER = 2.2 # pas awaryjny
 # Etapy biegu: miasta i hiperprzestrzeń między nimi
@@ -109,8 +109,14 @@ var _space_rows = 0
 var stars: CPUParticles3D
 var space_rails = []
 var hill_mat: StandardMaterial3D
+var clouds_mat: StandardMaterial3D
 const SPACE_TIME = 12.0
-const SPACE_FLOW = 2.3
+# Uszkodzenia i klucze
+var damage = 0
+var keys_collected = 0
+var damage_smoke: CPUParticles3D
+var _convoy_cooldown = 0
+const SPACE_FLOW = 3.0
 
 var env: Environment
 var sky_mat: ProceduralSkyMaterial
@@ -160,6 +166,16 @@ func setup_environment():
 	env.fog_enabled = true
 	env.fog_density = 0.006
 	env.fog_sky_affect = 0.3
+	# Poświata (glow): neony, światła aut i słońce lekko się rozmywają
+	env.glow_enabled = true
+	env.glow_intensity = 0.7
+	env.glow_strength = 1.0
+	env.glow_bloom = 0.04
+	env.glow_hdr_threshold = 0.9
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.12
+	env.adjustment_contrast = 1.06
 	var world_env = WorldEnvironment.new()
 	world_env.environment = env
 	add_child(world_env)
@@ -198,6 +214,19 @@ func setup_environment():
 	siren.volume_db = -8.0
 	add_child(siren)
 
+	# Chmury: płaskie, półprzezroczyste plamy szumu wysoko nad horyzontem
+	var cloud_mat = StandardMaterial3D.new()
+	cloud_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cloud_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cloud_mat.albedo_texture = cloud_texture()
+	cloud_mat.albedo_color = Color(1, 1, 1, 0.55)
+	cloud_mat.disable_fog = true
+	clouds_mat = cloud_mat
+	for i in range(5):
+		var q = QuadMesh.new()
+		q.size = Vector2(rng.randf_range(140, 220), rng.randf_range(35, 60))
+		var c = Models.instance(q, cloud_mat, Vector3(-220 + i * 110 + rng.randf_range(-30, 30), rng.randf_range(70, 110), -300))
+		add_child(c)
 	# Odległe wzgórza na horyzoncie (za mgłą)
 	hill_mat = StandardMaterial3D.new()
 	hill_mat.albedo_color = Color(0.2, 0.3, 0.27)
@@ -209,6 +238,26 @@ func setup_environment():
 		var hill = Models.instance(hill_mesh, hill_mat, Vector3(-260 + i * 65 + rng.randf_range(-15, 15), -8, -330 - rng.randf_range(0, 60)))
 		hill.scale = Vector3(rng.randf_range(50, 90), rng.randf_range(28, 55), 40)
 		add_child(hill)
+
+
+# Chmura: szum wygaszony do brzegów (miękka plama, bez widocznych krawędzi)
+func cloud_texture() -> ImageTexture:
+	var noise = FastNoiseLite.new()
+	noise.seed = rng.randi()
+	noise.frequency = 0.04
+	noise.fractal_octaves = 4
+	var w = 128
+	var h = 64
+	var img = Image.create(w, h, false, Image.FORMAT_RGBA8)
+	for y in range(h):
+		for x in range(w):
+			var dx = (x - w * 0.5) / (w * 0.5)
+			var dy = (y - h * 0.55) / (h * 0.5)
+			var fall = clampf(1.0 - (dx * dx + dy * dy * 1.6), 0.0, 1.0)
+			var v = clampf((noise.get_noise_2d(x, y) * 0.5 + 0.5) * 1.6 * fall - 0.35, 0.0, 1.0)
+			img.set_pixel(x, y, Color(1, 1, 1, v))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
 
 
 func play_sfx(name: String, volume_db: float = 0.0, pitch: float = 1.0):
@@ -493,6 +542,14 @@ func setup_lambo():
 	car_light.omni_range = 9.0
 	car_light.light_color = Color(1.0, 0.9, 0.75)
 	lambo.add_child(car_light)
+	# Dym spod maski po otarciach
+	damage_smoke = make_smoke(10, 1.1, 0.22)
+	damage_smoke.position = Vector3(0, 0.9, -1.4)
+	damage_smoke.direction = Vector3(0, 1, 0.8)
+	damage_smoke.spread = 20.0
+	damage_smoke.initial_velocity_min = 2.0
+	damage_smoke.initial_velocity_max = 3.5
+	lambo.add_child(damage_smoke)
 	# Dym spod tylnych kół w drifcie
 	for side in [-1, 1]:
 		var smoke = make_smoke(22, 0.7, 0.2)
@@ -684,6 +741,7 @@ func apply_daylight(d: float):
 	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
 	var grass_color = t["ground"].lerp(t["ground"] * 0.4, d)
 	hill_mat.albedo_color = t["hills"].lerp(Color(0.04, 0.04, 0.07), d)
+	clouds_mat.albedo_color = Color(1, 1, 1, 0.55).lerp(Color(0.3, 0.3, 0.45, 0.25), d).lerp(Color(1, 1, 1, 0), space_mix)
 	if space_mix > 0.0:
 		# Kosmos: czarne niebo, ciemna droga, bez słońca
 		var m = space_mix
@@ -722,6 +780,7 @@ func _tick(delta):
 
 	if is_game_over:
 		lambo.ground_speed = 0.0
+		update_debris(delta)
 		return
 
 	time_alive += delta
@@ -788,6 +847,7 @@ func _tick(delta):
 	update_traffic(delta, step)
 	if is_game_over:
 		return
+	lambo.floor_height = floor_under_car()
 	update_police(delta, step, road_step)
 	if is_game_over:
 		return
@@ -863,6 +923,28 @@ func update_traffic(delta: float, step: float):
 				return
 			continue
 		node.position.z += step * obs["mult"]
+		if obs["kind"] in ["carrier", "truck"]:
+			# Laweta / ciężarówka: można po niej jeździć, ale nie wjechać w jej tył czy bok
+			if node.position.z - Logic.vehicle_length(obs["kind"]) * 0.5 > DESPAWN_Z:
+				node.queue_free()
+				obstacles.remove_at(i)
+				continue
+			if not obs["passed"] and node.position.z - Logic.vehicle_length(obs["kind"]) * 0.5 > lambo.position.z + Logic.LAMBO_SIZE.z * 0.5:
+				obs["passed"] = true
+				overtaken += 1
+			if Logic.hits_vehicle(obs["kind"], lambo.position, node.position) and not lambo.is_invulnerable():
+				if lambo.has_shield():
+					lambo.use_shield()
+					lambo.bounce_back()
+					play_sfx("shield")
+				elif Logic.is_side_swipe(lambo.is_changing_lane(), lambo.position, node.position):
+					side_swipe(node.global_position)
+					if is_game_over:
+						return
+				else:
+					crash(obs)
+					return
+			continue
 		update_braking(obs, delta)
 		if obs["hazard"]:
 			var on = fmod(Time.get_ticks_msec() / 1000.0, 0.7) > 0.35
@@ -892,8 +974,12 @@ func update_traffic(delta: float, step: float):
 				pass
 			elif lambo.has_shield():
 				smash(i, true)
+			elif obs["kind"] == "car" and Logic.is_side_swipe(lambo.is_changing_lane(), lambo.position, node.position):
+				side_swipe(node.global_position)
+				if is_game_over:
+					return
 			else:
-				crash()
+				crash(obs)
 				return
 
 
@@ -1028,7 +1114,7 @@ func spawn_speed_camera():
 func start_chase():
 	chasing = true
 	chase_time_left = Logic.POLICE_CHASE_TIME
-	show_phase_message("FOTORADAR! %d km/h\nPOLICJA RUSZA W POŚCIG!" % roundi(game_speed * 3.6 * 2.0), Color(0.75, 0.9, 1.0))
+	show_phase_message("FOTORADAR! %d km/h\nPOLICJA RUSZA W POŚCIG!" % roundi(game_speed * 3.6 * ROAD_FLOW), Color(0.75, 0.9, 1.0))
 	effects.vibrate(80)
 	if siren.stream:
 		siren.play()
@@ -1084,8 +1170,9 @@ func end_chase(escaped: bool):
 	if escaped:
 		escapes += 1
 		coins_collected += Logic.POLICE_ESCAPE_BTC
+		keys_collected += 1
 		add_score(500)
-		show_phase_message("UCIECZKA! +%d BTC" % Logic.POLICE_ESCAPE_BTC, Color(0.4, 1.0, 0.5))
+		show_phase_message("UCIECZKA! +%d BTC  +1 KLUCZ" % Logic.POLICE_ESCAPE_BTC, Color(0.4, 1.0, 0.5))
 	if not police.is_empty() and obstacles.has(police):
 		CarModels.set_brake(police["node"], false)
 		police["pstate"] = "leave"
@@ -1125,6 +1212,43 @@ func start_braking(obs: Dictionary):
 		o["brake_checked"] = true
 		o["mult"] = Logic.BRAKE_MULT
 		CarModels.set_brake(o["node"], true)
+
+
+# Najwyższa nawierzchnia pod autem: pokład lawety albo dach ciężarówki
+func floor_under_car() -> float:
+	var h = 0.0
+	for o in obstacles:
+		if o["kind"] in ["carrier", "truck"]:
+			h = maxf(h, Logic.supports(o["kind"], lambo.position, o["node"].position))
+	return h
+
+
+# Otarcie bokiem: odbicie na poprzedni pas, iskry, dym z auta; po 3 otarciach wrak
+func side_swipe(pos: Vector3):
+	damage += 1
+	lambo.bounce_back()
+	lambo.landing_grace_left = 0.5
+	effects.crash(pos, false)
+	camera.shake(0.3)
+	effects.vibrate(90)
+	play_sfx("screech", -4.0, 1.1)
+	play_sfx("crash", -14.0, 1.4)
+	update_damage_look()
+	if damage >= Logic.MAX_DAMAGE:
+		crash()
+	else:
+		effects.popup(lambo.global_position + Vector3(0, 2.4, -2.5), "OTARCIE! %d/%d" % [damage, Logic.MAX_DAMAGE], Color(1.0, 0.5, 0.3))
+
+
+# Im więcej uszkodzeń, tym gęstszy i ciemniejszy dym spod maski
+func update_damage_look():
+	damage_smoke.emitting = damage > 0
+	damage_smoke.amount = 10 + damage * 14
+	var ramp = Gradient.new()
+	var c = Color(0.75, 0.75, 0.75, 0.7).lerp(Color(0.08, 0.08, 0.08, 0.85), clampf(damage / float(Logic.MAX_DAMAGE), 0.0, 1.0))
+	ramp.set_color(0, c)
+	ramp.set_color(1, Color(c.r, c.g, c.b, 0.0))
+	damage_smoke.color_ramp = ramp
 
 
 # Tarcza albo nitro: auto odbija się i leci w powietrze
@@ -1248,6 +1372,10 @@ func spawn_row(z: float):
 	if _jam_rows_left > 0 or (not night and _rows_spawned > 10 and not chasing and not drifting and rng.randf() < Logic.JAM_CHANCE):
 		spawn_jam_row(z)
 		return
+	_convoy_cooldown -= 1
+	if not drifting and not is_drift_time() and not chasing and _rows_spawned > 8 and _convoy_cooldown <= 0 and rng.randf() < Logic.CONVOY_CHANCE:
+		spawn_convoy_row(z)
+		return
 	var blocked = Logic.pick_blocked_lanes(rng, 1 if drifting or is_drift_time() else Logic.max_blocked(game_speed, night))
 	var barrier_lanes = []
 	for lane in blocked:
@@ -1273,7 +1401,7 @@ func spawn_row(z: float):
 		else:
 			var lane = free[rng.randi_range(0, free.size() - 1)]
 			var big = rng.randf() < BIG_COIN_CHANCE
-			for i in range(4):
+			for i in range(3):
 				# Rzadko: złota sztabka na końcu linii monet
 				spawn_coin(lane, z + 4.0 + i * 3.0, 0.7, 5 if big and i == 0 else 1)
 
@@ -1418,6 +1546,138 @@ func set_city_visible(on: bool):
 	for item in scenery:
 		if item.has("kind"):
 			item["node"].visible = on
+
+
+# Laweta z najazdem + ciężarówka przed nią: trasa po dachach z monetami i kluczem.
+# Na drugim pasie jedno auto, trzeci pas wolny - można też ominąć dołem.
+func spawn_convoy_row(z: float):
+	_convoy_cooldown = 6
+	var lane = rng.randi_range(0, Logic.LANE_COUNT - 1)
+	var carrier_z = z - Logic.CARRIER_LENGTH * 0.5
+	var truck_z = carrier_z - Logic.CARRIER_LENGTH * 0.5 - Logic.CONVOY_GAP - Logic.TRUCK_LENGTH * 0.5
+	spawn_vehicle("carrier", lane, carrier_z)
+	spawn_vehicle("truck", lane, truck_z)
+	var deck_y = Logic.DECK_HEIGHT + 0.7
+	for i in range(3):
+		spawn_coin(lane, carrier_z - 1.0 - i * 2.5, deck_y)
+	for i in range(3):
+		spawn_coin(lane, truck_z + 3.5 - i * 2.5, deck_y, 5 if i == 2 else 1)
+	if rng.randf() < 0.7:
+		var key = spawn_coin(lane, truck_z - 4.5, deck_y)
+		make_key_look(key)
+	var others = []
+	for l in range(Logic.LANE_COUNT):
+		if l != lane:
+			others.append(l)
+	spawn_obstacle("car", others[rng.randi_range(0, 1)], z)
+	show_phase_message("LAWETA! Wjedź na górę", Color(0.6, 1.0, 0.6))
+	# Cały konwój jest dłuższy niż zwykły rząd
+	_distance_since_row = -(Logic.CARRIER_LENGTH + Logic.CONVOY_GAP + Logic.TRUCK_LENGTH - 8.0)
+
+
+# Klucz zamiast monety: złoty, większy, z kółkiem
+func make_key_look(coin: Node3D):
+	coin.set_meta("key", true)
+	for c in coin.get_children():
+		c.queue_free()
+	var gold = Models.material(Color(0.4, 0.95, 1.0), 0.9, 0.2, 1.6)
+	var ring = TorusMesh.new()
+	ring.inner_radius = 0.22
+	ring.outer_radius = 0.38
+	var r = Models.instance(ring, gold, Vector3(0, 0.35, 0))
+	r.rotation.x = PI / 2
+	coin.add_child(r)
+	coin.add_child(Models.instance(Models.box(Vector3(0.14, 0.75, 0.1)), gold, Vector3(0, -0.2, 0)))
+	coin.add_child(Models.instance(Models.box(Vector3(0.28, 0.1, 0.1)), gold, Vector3(0.1, -0.45, 0)))
+	coin.add_child(Models.instance(Models.box(Vector3(0.22, 0.1, 0.1)), gold, Vector3(0.08, -0.25, 0)))
+
+
+func spawn_vehicle(kind: String, lane: int, z: float) -> Dictionary:
+	var node = make_carrier() if kind == "carrier" else make_truck()
+	node.position = Vector3(Logic.lane_x(lane), 0, z)
+	add_child(node)
+	var size = Vector3(Logic.TRUCK_WIDTH, Logic.DECK_HEIGHT, Logic.vehicle_length(kind))
+	var obs = {"node": node, "size": size, "kind": kind, "passed": false, "lane": lane,
+		"mult": 1.0, "state": "", "target": lane, "timer": 0.0, "blinkers": [], "wheels": [], "threat": false,
+		"brake_t": 0.0, "brake_checked": true, "hazard": false}
+	obstacles.append(obs)
+	return obs
+
+
+func _truck_wheels(node: Node3D, zs: Array):
+	var tire = Models.material(Color(0.06, 0.06, 0.07), 0.0, 0.9)
+	for wz in zs:
+		for side in [-1, 1]:
+			var w = Models.instance(Models.cylinder(0.5, 0.4, 14), tire, Vector3(side * 1.05, 0.5, wz))
+			w.rotation.z = PI / 2
+			node.add_child(w)
+
+
+# Laweta: kabina z przodu, dolny pokład z dwoma autami, górny pokład i najazd z tyłu
+func make_carrier() -> Node3D:
+	var n = Node3D.new()
+	var L = Logic.CARRIER_LENGTH
+	var H = Logic.DECK_HEIGHT
+	var metal = Models.material(Color(0.55, 0.57, 0.6), 0.8, 0.35)
+	var dark = Models.material(Color(0.12, 0.12, 0.14), 0.4, 0.6)
+	var stripe = Models.material(Color(1.0, 0.75, 0.1), 0.0, 0.5, 0.6)
+	var cab_color = [Color(0.85, 0.1, 0.1), Color(0.95, 0.95, 0.95), Color(0.1, 0.3, 0.8), Color(1.0, 0.6, 0.05)][rng.randi_range(0, 3)]
+	# Rama i dolny pokład
+	n.add_child(Models.instance(Models.box(Vector3(2.2, 0.25, L - 3.0)), dark, Vector3(0, 0.75, 1.5)))
+	# Górny pokład (po nim jeździ gracz)
+	var deck_len = L - Logic.RAMP_LENGTH
+	n.add_child(Models.instance(Models.box(Vector3(Logic.TRUCK_WIDTH, 0.12, deck_len)), metal, Vector3(0, H - 0.06, -L * 0.5 + deck_len * 0.5)))
+	for side in [-1, 1]:
+		n.add_child(Models.instance(Models.box(Vector3(0.08, 0.12, deck_len)), stripe, Vector3(side * Logic.TRUCK_WIDTH * 0.5, H - 0.02, -L * 0.5 + deck_len * 0.5)))
+		for k in range(4):
+			n.add_child(Models.instance(Models.box(Vector3(0.12, H - 0.85, 0.12)), metal, Vector3(side * 1.1, 0.85 + (H - 0.85) * 0.5, -L * 0.5 + 1.0 + k * (deck_len - 1.5) / 3.0)))
+	# Najazd: pochylona płyta od ziemi do pokładu
+	var ramp_len = sqrt(Logic.RAMP_LENGTH * Logic.RAMP_LENGTH + H * H)
+	var ramp = Models.instance(Models.box(Vector3(Logic.TRUCK_WIDTH, 0.1, ramp_len)), metal, Vector3(0, H * 0.5, L * 0.5 - Logic.RAMP_LENGTH * 0.5))
+	ramp.rotation.x = atan2(H, Logic.RAMP_LENGTH)
+	n.add_child(ramp)
+	for k in range(5):
+		var rib = Models.instance(Models.box(Vector3(Logic.TRUCK_WIDTH, 0.05, 0.12)), stripe, Vector3(0, H * (k + 0.5) / 5.0 + 0.06, L * 0.5 - Logic.RAMP_LENGTH * (k + 0.5) / 5.0))
+		n.add_child(rib)
+	# Kabina z przodu, niższa niż pokład
+	n.add_child(Models.instance(Models.box(Vector3(2.4, 1.7, 2.4)), Models.material(cab_color, 0.4, 0.35), Vector3(0, 1.15, -L * 0.5 + 1.2)))
+	n.add_child(Models.instance(Models.box(Vector3(2.2, 0.6, 0.1)), Models.glass(), Vector3(0, 1.55, -L * 0.5 - 0.01)))
+	# Dwa auta na dolnym pokładzie
+	for k in range(2):
+		var key = CarModels.TRAFFIC_CARS[rng.randi_range(0, CarModels.TRAFFIC_CARS.size() - 1)]
+		if CarModels.exists(key):
+			var car = CarModels.make(key, DAY_CAR_COLORS[rng.randi_range(0, DAY_CAR_COLORS.size() - 1)], 3.6)
+			car.position = Vector3(0, 0.88, -L * 0.5 + 4.6 + k * 4.0)
+			n.add_child(car)
+	_truck_wheels(n, [-L * 0.5 + 1.2, 1.0, 2.2, L * 0.5 - 1.0])
+	var blob = blob_shadow_mesh()
+	blob.scale = Vector3(1.2, 1, L / 5.0)
+	n.add_child(blob)
+	return n
+
+
+# Ciężarówka z płaskim dachem plandeki na wysokości pokładu lawety
+func make_truck() -> Node3D:
+	var n = Node3D.new()
+	var L = Logic.TRUCK_LENGTH
+	var H = Logic.DECK_HEIGHT
+	var box_color = [Color(0.9, 0.9, 0.92), Color(0.15, 0.45, 0.25), Color(0.75, 0.2, 0.15), Color(0.2, 0.35, 0.7)][rng.randi_range(0, 3)]
+	var body = Models.material(box_color, 0.2, 0.5)
+	var dark = Models.material(Color(0.12, 0.12, 0.14), 0.4, 0.6)
+	n.add_child(Models.instance(Models.box(Vector3(Logic.TRUCK_WIDTH, H - 0.8, L - 2.6)), body, Vector3(0, 0.8 + (H - 0.8) * 0.5, 1.3)))
+	n.add_child(Models.instance(Models.box(Vector3(Logic.TRUCK_WIDTH + 0.02, 0.06, L - 2.6)), Models.material(box_color.darkened(0.25), 0.2, 0.6), Vector3(0, H - 0.02, 1.3)))
+	n.add_child(Models.instance(Models.box(Vector3(2.2, 0.3, L)), dark, Vector3(0, 0.65, 0)))
+	# Kabina: dach równo z naczepą, żeby dało się zjechać przodem
+	n.add_child(Models.instance(Models.box(Vector3(2.4, H - 0.6, 2.4)), Models.material(box_color.lerp(Color(0.2, 0.2, 0.22), 0.5), 0.4, 0.35), Vector3(0, 0.6 + (H - 0.6) * 0.5, -L * 0.5 + 1.2)))
+	n.add_child(Models.instance(Models.box(Vector3(2.2, 0.6, 0.1)), Models.glass(), Vector3(0, H - 0.5, -L * 0.5 - 0.01)))
+	# Tylne światła
+	for side in [-1, 1]:
+		n.add_child(Models.instance(Models.box(Vector3(0.3, 0.15, 0.05)), Models.material(Color(1, 0.1, 0.05), 0.0, 0.5, 2.0), Vector3(side * 0.95, 0.95, L * 0.5 + 0.02)))
+	_truck_wheels(n, [-L * 0.5 + 1.2, L * 0.5 - 2.4, L * 0.5 - 1.2])
+	var blob = blob_shadow_mesh()
+	blob.scale = Vector3(1.2, 1, L / 5.0)
+	n.add_child(blob)
+	return n
 
 
 # Korek: dwa pasy stoją w kolumnie aut z awaryjnymi i STOP, trzeci wolny (z monetami)
@@ -1597,6 +1857,12 @@ func collect_powerup(p: Node3D):
 # ---------- Zdarzenia ----------
 
 func collect_coin(coin: Node3D):
+	if coin.get_meta("key", false):
+		keys_collected += 1
+		effects.popup(coin.global_position + Vector3(0, 1.5, 0), "+1 KLUCZ", Color(0.6, 1.0, 1.0))
+		play_sfx("powerup", -4.0, 1.3)
+		coin.queue_free()
+		return
 	var value = coin.get_meta("value", 1)
 	coins_collected += value
 	add_score(COIN_VALUE * value)
@@ -1629,8 +1895,18 @@ func near_miss(pos: Vector3):
 	play_sfx("screech", -16.0, rng.randf_range(0.9, 1.15))
 
 
-func crash():
+func crash(hit: Dictionary = {}):
 	is_game_over = true
+	# Wrak: zgnieciony przód, auto obrócone, czarny dym; uderzone auto odlatuje
+	damage = Logic.MAX_DAMAGE
+	update_damage_look()
+	var model = lambo.get_node("Huracan")
+	model.scale = Vector3(1.04, 0.94, 0.86)
+	model.rotation.y = rng.randf_range(-0.5, 0.5)
+	model.rotation.z = rng.randf_range(-0.08, 0.08)
+	if not hit.is_empty() and hit["kind"] == "car" and obstacles.has(hit):
+		obstacles.erase(hit)
+		debris.append({"node": hit["node"], "vel": Vector3(rng.randf_range(-3, 3), 4.0, -9.0), "spin": Vector3(rng.randf_range(-2, 2), rng.randf_range(-3, 3), rng.randf_range(-2, 2))})
 	_game_over_time = Time.get_ticks_msec() / 1000.0
 	camera.shake(0.7)
 	effects.crash(lambo.global_position)
@@ -1638,11 +1914,12 @@ func crash():
 	siren.stop()
 	lambo.controls_enabled = false
 	var was_best = score > save_data["best_score"]
-	btc_earned = Progression.finish_run(save_data, coins_collected, score)
+	btc_earned = Progression.finish_run(save_data, coins_collected, score, keys_collected)
 	Progression.write_save(save_data, save_path)
-	var reason = "ZŁAPANY PRZEZ POLICJĘ!" if caught_by_police else "Wypadek na autostradzie!"
-	game_over_label.text = "REKT!\n%s\n\nWynik: %d%s\nWyprzedzone auta: %d  (na styk: %d)\nUcieczki przed policją: %d\n+%d BTC  (razem ₿ %d)" % [
-		reason, score, "  NOWY REKORD!" if was_best and score > 0 else "", overtaken, near_misses, escapes, btc_earned, save_data["btc"]]
+	var reason = "ZŁAPANY PRZEZ POLICJĘ!" if caught_by_police else ("Auto rozbite od otarć!" if hit.is_empty() and not caught_by_police else "Wypadek na autostradzie!")
+	game_over_label.text = "REKT!\n%s\n\nWynik: %d%s\nWyprzedzone auta: %d  (na styk: %d)\nUcieczki przed policją: %d\n+%d BTC  (razem ₿ %d)%s" % [
+		reason, score, "  NOWY REKORD!" if was_best and score > 0 else "", overtaken, near_misses, escapes, btc_earned, save_data["btc"],
+		"\n+%d klucz(e)  (razem %d)" % [keys_collected, save_data["keys"]] if keys_collected > 0 else ""]
 	game_over_label.visible = true
 	game_over_panel.visible = true
 	game_over_panel.get_parent().get_node("Dim").visible = true
@@ -1652,7 +1929,7 @@ func crash():
 
 func update_stats():
 	if stats_label:
-		stats_label.text = "Wyprzedzone: %d    %d km/h" % [overtaken, roundi(game_speed * 3.6 * 2.0)]
+		stats_label.text = "Wyprzedzone: %d    %d km/h" % [overtaken, roundi(game_speed * 3.6 * ROAD_FLOW)]
 
 
 # ---------- Pomocnicze ----------

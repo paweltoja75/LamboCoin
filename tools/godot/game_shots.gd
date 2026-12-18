@@ -25,6 +25,12 @@ func _initialize():
 	await _frames(270)
 	_shot(out_dir, "drift_2")
 	main.time_alive = 5.0
+	main.spawn_convoy_row(-60.0)
+	main.lambo.lane = main.obstacles[-3]["lane"]
+	await _frames(70)
+	_shot(out_dir, "convoy")
+	await _frames(40)
+	_shot(out_dir, "convoy_top")
 	main.start_chase()
 	await _frames(200)
 	_shot(out_dir, "police")

@@ -175,7 +175,7 @@ const POWERUPS = {
 	"nitro": {"weight": 2, "duration": 4.0, "name": "NITRO"},
 }
 const MAGNET_RANGE = 7.5 # m - zasięg magnesu (sąsiednie pasy)
-const NITRO_FLOW = 2.4 # nitro: droga płynie tyle razy szybciej (zamiast ROAD_FLOW)
+const NITRO_FLOW = 3.0 # nitro: droga płynie tyle razy szybciej (zamiast ROAD_FLOW)
 
 
 static func pick_powerup(rng: RandomNumberGenerator) -> String:
@@ -246,3 +246,64 @@ static func next_chase_time(now: float, first: bool) -> float:
 # Radiowóz zajeżdża drogę tylko wtedy, gdy na innych pasach zostaje przejazd.
 static func police_can_block(target_lane: int, police_z: float, others: Array) -> bool:
 	return lane_change_is_safe(target_lane, police_z, others, 16.0)
+
+
+# ---------- Lawety i ciężarówki: jazda po dachach ----------
+# Laweta ma z tyłu najazd (rampa) na górny pokład, przed nią jedzie ciężarówka
+# z płaskim dachem na tej samej wysokości. Na górze są monety i klucze.
+
+const DECK_HEIGHT = 2.1
+const CARRIER_LENGTH = 15.0
+const RAMP_LENGTH = 6.0
+const TRUCK_LENGTH = 11.0
+const CONVOY_GAP = 2.5 # przerwa między lawetą a ciężarówką (do przejechania/przeskoczenia)
+const TRUCK_WIDTH = 2.5
+const CONVOY_CHANCE = 0.07
+const STEP_UP = 0.6 # niższy uskok niż tyle auto pokonuje samo; wyższy = zderzenie
+
+
+# Wysokość nawierzchni pojazdu w punkcie dz (odległość od środka pojazdu, + = do tyłu)
+static func surface_height(kind: String, dz: float) -> float:
+	match kind:
+		"carrier":
+			var rear = CARRIER_LENGTH * 0.5
+			if dz > rear or dz < -rear:
+				return 0.0
+			if dz > rear - RAMP_LENGTH:
+				return DECK_HEIGHT * (rear - dz) / RAMP_LENGTH
+			return DECK_HEIGHT
+		"truck":
+			if absf(dz) <= TRUCK_LENGTH * 0.5:
+				return DECK_HEIGHT
+	return 0.0
+
+
+static func vehicle_length(kind: String) -> float:
+	return CARRIER_LENGTH if kind == "carrier" else TRUCK_LENGTH
+
+
+# Czy auto stoi na pojeździe (środek auta nad pojazdem, ten sam pas)
+static func supports(kind: String, lambo_pos: Vector3, obs_pos: Vector3) -> float:
+	if absf(lambo_pos.x - obs_pos.x) > 1.3:
+		return 0.0
+	# Punkt podparcia trochę przed środkiem auta: na najeździe auto wjeżdża płynnie w górę
+	return maxf(surface_height(kind, lambo_pos.z - obs_pos.z), surface_height(kind, lambo_pos.z - 1.0 - obs_pos.z))
+
+
+# Zderzenie z lawetą/ciężarówką: przód auta wjeżdża w coś wyższego niż uskok
+static func hits_vehicle(kind: String, lambo_pos: Vector3, obs_pos: Vector3) -> bool:
+	if absf(lambo_pos.x - obs_pos.x) >= (LAMBO_SIZE.x + TRUCK_WIDTH) * 0.5:
+		return false
+	var front = lambo_pos.z - LAMBO_SIZE.z * 0.5 - obs_pos.z
+	var h = maxf(surface_height(kind, front), surface_height(kind, lambo_pos.z - obs_pos.z))
+	return h - lambo_pos.y > STEP_UP
+
+
+# ---------- Uszkodzenia ----------
+
+const MAX_DAMAGE = 3 # tyle otarć wytrzyma auto
+
+
+# Otarcie bokiem: zderzenie w trakcie zmiany pasa, gdy auta są obok siebie, a nie jedno za drugim
+static func is_side_swipe(changing_lane: bool, lambo_pos: Vector3, obs_pos: Vector3) -> bool:
+	return changing_lane and absf(lambo_pos.x - obs_pos.x) > 1.0

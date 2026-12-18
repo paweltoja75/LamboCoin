@@ -21,6 +21,11 @@ var shop_list: VBoxContainer
 var shop_btc_label: Label
 var drive_button: Button
 var car_name_label: Label
+var keys_label: Label
+var class_badge: Label
+var status_label: Label
+var stat_bars: Dictionary
+const CLASS_COLORS = {"D": Color(0.7, 0.7, 0.72), "C": Color(0.35, 0.8, 1.0), "B": Color(0.7, 0.45, 1.0), "S": Color(1.0, 0.75, 0.15), "S+": Color(1.0, 0.3, 0.35)}
 # Auto oglądane w salonie (strzałki ◀ ▶). Może być jeszcze niekupione.
 var browse_key: String
 
@@ -48,7 +53,7 @@ func build_showroom():
 	add_child(we)
 
 	# Podłoga, ściana z neonowymi pasami i logo
-	add_child(Models.instance(Models.box(Vector3(30, 0.1, 30)), Models.material(Color(0.22, 0.22, 0.26), 0.6, 0.3), Vector3(0, -0.05, 0)))
+	add_child(Models.instance(Models.box(Vector3(30, 0.1, 30)), Models.material(Color(0.1, 0.1, 0.12), 0.7, 0.12), Vector3(0, -0.05, 0)))
 	add_child(Models.instance(Models.box(Vector3(30, 12, 0.2)), Models.material(Color(0.06, 0.06, 0.08), 0.2, 0.7), Vector3(0, 6, -7)))
 	for i in range(5):
 		var x = -8.0 + i * 4.0
@@ -59,7 +64,7 @@ func build_showroom():
 	logo.pixel_size = 0.007
 	logo.outline_size = 20
 	logo.modulate = Color(1.0, 0.8, 0.1)
-	logo.position = Vector3(0, 3.2, -6.8)
+	logo.position = Vector3(0, 4.3, -6.8)
 	add_child(logo)
 
 	# Obrotowa platforma ze świecącą krawędzią
@@ -88,7 +93,7 @@ func build_showroom():
 	cam.keep_aspect = Camera3D.KEEP_WIDTH
 	cam.fov = 48
 	add_child(cam)
-	cam.look_at_from_position(Vector3(0, 1.9, 6.6), Vector3(0, 1.1, 0))
+	cam.look_at_from_position(Vector3(0, 2.6, 7.4), Vector3(0, -0.6, 0))
 
 	spawn_car()
 
@@ -124,66 +129,125 @@ func build_ui():
 	menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(menu)
 
-	var title = label("LAMBO COIN", 72, Color(0.3, 1.0, 0.45))
-	title.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	title.offset_top = 60
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	menu.add_child(title)
+	# Górny pasek: logo, portfel BTC i klucze, rekord
+	var top = PanelContainer.new()
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top.offset_left = 20
+	top.offset_right = -20
+	top.offset_top = 24
+	top.add_theme_stylebox_override("panel", panel_style(Color(0.02, 0.03, 0.05, 0.72), 2, Color(0.2, 1.0, 0.45, 0.6)))
+	menu.add_child(top)
+	var top_row = HBoxContainer.new()
+	top_row.add_theme_constant_override("separation", 16)
+	top.add_child(top_row)
+	var title = label("LAMBO\nCOIN", 40, Color(0.3, 1.0, 0.45))
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_row.add_child(title)
+	var wallet = VBoxContainer.new()
+	top_row.add_child(wallet)
+	btc_label = label("", 40, Color(1.0, 0.82, 0.1))
+	btc_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	wallet.add_child(btc_label)
+	keys_label = label("", 26, Color(0.55, 0.95, 1.0))
+	keys_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	wallet.add_child(keys_label)
+	best_label = label("", 24, Color(0.75, 0.75, 0.8))
+	best_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	wallet.add_child(best_label)
 
-	btc_label = label("", 44, Color(1.0, 0.82, 0.1))
-	btc_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	btc_label.offset_top = 160
-	btc_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	menu.add_child(btc_label)
-
-	best_label = label("", 30, Color(0.85, 0.85, 0.9))
-	best_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	best_label.offset_top = 220
-	best_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	menu.add_child(best_label)
-
-	stats_label = label("", 28, Color(0.9, 0.9, 0.95))
-	stats_label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	stats_label.offset_top = -420
-	stats_label.offset_bottom = -330
+	# Karta auta: klasa, nazwa, paski parametrów, pozycja na liście
+	var card = PanelContainer.new()
+	card.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	card.offset_left = 20
+	card.offset_right = -20
+	card.offset_top = -575
+	card.offset_bottom = -295
+	card.add_theme_stylebox_override("panel", panel_style(Color(0.02, 0.03, 0.05, 0.78), 2, Color(1, 1, 1, 0.15)))
+	menu.add_child(card)
+	var card_box = VBoxContainer.new()
+	card_box.add_theme_constant_override("separation", 8)
+	card.add_child(card_box)
+	var name_row = HBoxContainer.new()
+	name_row.add_theme_constant_override("separation", 14)
+	card_box.add_child(name_row)
+	class_badge = label("", 30, Color.BLACK)
+	class_badge.custom_minimum_size = Vector2(76, 56)
+	class_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	class_badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	class_badge.add_theme_constant_override("outline_size", 0)
+	var badge_panel = PanelContainer.new()
+	badge_panel.name = "ClassBadge"
+	badge_panel.add_child(class_badge)
+	name_row.add_child(badge_panel)
+	car_name_label = label("", 44, Color.WHITE)
+	car_name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_row.add_child(car_name_label)
+	status_label = label("", 24, Color(0.6, 1.0, 0.6))
+	name_row.add_child(status_label)
+	stat_bars = {}
+	for stat in [["hp", "MOC"], ["mult", "MNOŻNIK ₿"], ["lane", "ZWROTNOŚĆ"]]:
+		var row = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		card_box.add_child(row)
+		var l = label(stat[1], 22, Color(0.75, 0.75, 0.8))
+		l.custom_minimum_size.x = 170
+		row.add_child(l)
+		var bar = ProgressBar.new()
+		bar.show_percentage = false
+		bar.custom_minimum_size = Vector2(0, 18)
+		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bar.max_value = 1.0
+		var bg = StyleBoxFlat.new()
+		bg.bg_color = Color(1, 1, 1, 0.1)
+		bg.set_corner_radius_all(9)
+		var fill = StyleBoxFlat.new()
+		fill.bg_color = Color(0.25, 1.0, 0.45)
+		fill.set_corner_radius_all(9)
+		bar.add_theme_stylebox_override("background", bg)
+		bar.add_theme_stylebox_override("fill", fill)
+		row.add_child(bar)
+		var v = label("", 22, Color.WHITE)
+		v.custom_minimum_size.x = 120
+		v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(v)
+		stat_bars[stat[0]] = [bar, v]
+	stats_label = label("", 22, Color(0.7, 0.7, 0.75))
 	stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	menu.add_child(stats_label)
+	card_box.add_child(stats_label)
 
 	var buttons = VBoxContainer.new()
 	buttons.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	buttons.offset_left = 80
-	buttons.offset_right = -80
-	buttons.offset_top = -310
-	buttons.offset_bottom = -60
-	buttons.add_theme_constant_override("separation", 24)
+	buttons.offset_left = 40
+	buttons.offset_right = -40
+	buttons.offset_top = -280
+	buttons.offset_bottom = -40
+	buttons.add_theme_constant_override("separation", 18)
 	menu.add_child(buttons)
 
-	# Wybór auta: strzałki po bokach platformy, nazwa i klasa nad przyciskami
-	car_name_label = label("", 46, Color.WHITE)
-	car_name_label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	car_name_label.offset_top = -500
-	car_name_label.offset_bottom = -430
-	car_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	menu.add_child(car_name_label)
+	# Strzałki wyboru auta po bokach platformy
 	for dir in [-1, 1]:
-		var arrow = big_button("◀" if dir < 0 else "▶", Color(0.15, 0.15, 0.2, 0.85))
+		var arrow = big_button("‹" if dir < 0 else "›", Color(0.05, 0.06, 0.08, 0.6))
 		arrow.name = "PrevCar" if dir < 0 else "NextCar"
+		arrow.add_theme_font_size_override("font_size", 80)
 		arrow.set_anchors_preset(Control.PRESET_CENTER_LEFT if dir < 0 else Control.PRESET_CENTER_RIGHT)
-		arrow.custom_minimum_size = Vector2(100, 130)
-		arrow.offset_left = 16 if dir < 0 else -116
-		arrow.offset_right = 116 if dir < 0 else -16
-		arrow.offset_top = -40
-		arrow.offset_bottom = 90
+		arrow.offset_left = 10 if dir < 0 else -100
+		arrow.offset_right = 100 if dir < 0 else -10
+		arrow.offset_top = -330
+		arrow.offset_bottom = -190
 		arrow.pressed.connect(func(): browse(dir))
 		menu.add_child(arrow)
 
 	drive_button = big_button("JEDŹ  ▶", Color(0.1, 0.75, 0.25))
 	drive_button.name = "DriveButton"
+	drive_button.custom_minimum_size.y = 120
 	drive_button.pressed.connect(drive_or_buy)
 	buttons.add_child(drive_button)
 
-	var tuning = big_button("TUNING", Color(0.95, 0.55, 0.05))
+	var tuning = big_button("TUNING I LAKIER", Color(0.18, 0.19, 0.24))
 	tuning.name = "TuningButton"
+	tuning.custom_minimum_size.y = 90
+	tuning.add_theme_font_size_override("font_size", 34)
 	tuning.pressed.connect(open_shop)
 	buttons.add_child(tuning)
 
@@ -228,22 +292,34 @@ func refresh():
 	best_label.text = "Rekord: %d" % data["best_score"]
 	var info = Progression.CARS[browse_key]
 	var owned = data["owned_cars"].has(browse_key)
-	var idx = Progression.CAR_ORDER.find(browse_key) + 1
-	car_name_label.text = "%s   klasa %s" % [info["name"], info["class"]]
+	var idx = Progression.CAR_ORDER.find(browse_key)
+	keys_label.text = "KLUCZE: %d" % data["keys"]
+	car_name_label.text = info["name"]
+	class_badge.text = info["class"]
+	class_badge.get_parent().add_theme_stylebox_override("panel", panel_style(CLASS_COLORS[info["class"]], 0))
+	var need_keys = Progression.car_keys(browse_key)
+	status_label.text = ("✓ TWOJE" if data["car"] == browse_key else "KUPIONE") if owned else ("+ %d KLUCZE" % need_keys if need_keys > 0 else "")
 	var hp = info["hp"] + data["levels"]["engine"] * 45
-	stats_label.text = "Auto %d/%d  •  %d KM  •  BTC x%.2f\n%s   Lot Tesli %d s" % [
-		idx, Progression.CAR_ORDER.size(), hp,
-		info["mult"] * (1.0 + 0.25 * data["levels"]["engine"]),
-		Progression.COLORS[data["color"]]["name"], roundi(Progression.flight_duration(data, 20.0))]
+	var mult = info["mult"] * (1.0 + 0.25 * data["levels"]["engine"])
+	stat_bars["hp"][0].value = hp / 1700.0
+	stat_bars["hp"][1].text = "%d KM" % hp
+	stat_bars["mult"][0].value = info["mult"] / 2.6
+	stat_bars["mult"][1].text = "x%.2f" % mult
+	stat_bars["lane"][0].value = (1.0 + info["lane"] + 0.12 * data["levels"]["gearbox"]) / 1.8
+	stat_bars["lane"][1].text = "+%d%%" % roundi((info["lane"] + 0.12 * data["levels"]["gearbox"]) * 100)
+	var dots = ""
+	for i in range(Progression.CAR_ORDER.size()):
+		dots += "●" if i == idx else "○"
+	stats_label.text = "%s\n%s  •  Lot Tesli %d s" % [dots, Progression.COLORS[data["color"]]["name"], roundi(Progression.flight_duration(data, 20.0))]
 	drive_button.add_theme_font_size_override("font_size", 44)
 	if owned:
 		drive_button.text = "JEDŹ  ▶"
 		drive_button.add_theme_stylebox_override("normal", panel_style(Color(0.1, 0.75, 0.25)))
-	elif data["btc"] >= info["cost"]:
+	elif data["btc"] >= info["cost"] and data["keys"] >= need_keys:
 		drive_button.text = "KUP  ₿ %d" % info["cost"]
 		drive_button.add_theme_stylebox_override("normal", panel_style(Color(0.85, 0.6, 0.05)))
 	else:
-		drive_button.text = "₿ %d  (brakuje %d)" % [info["cost"], info["cost"] - data["btc"]]
+		drive_button.text = "₿ %d  (brakuje %d)" % [info["cost"], maxi(0, info["cost"] - data["btc"])] if data["btc"] < info["cost"] else "BRAKUJE KLUCZY (%d/%d)" % [data["keys"], need_keys]
 		drive_button.add_theme_font_size_override("font_size", 34)
 		drive_button.add_theme_stylebox_override("normal", panel_style(Color(0.3, 0.3, 0.34)))
 	shop_btc_label.text = "₿ %d" % data["btc"]

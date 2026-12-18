@@ -25,7 +25,7 @@ const UPGRADES = {
 }
 
 const COLORS = {
-	"green": {"name": "Zielony Verde Mantis", "color": Color(0.12, 0.85, 0.2), "cost": 0},
+	"green": {"name": "Zielony Verde Mantis", "color": Color(0.3, 0.72, 0.08), "cost": 0},
 	"orange": {"name": "Pomarańczowy Arancio", "color": Color(1.0, 0.45, 0.05), "cost": 150},
 	"yellow": {"name": "Żółty Giallo", "color": Color(1.0, 0.82, 0.05), "cost": 150},
 	"black": {"name": "Czarny Nero", "color": Color(0.05, 0.05, 0.06), "cost": 200},
@@ -47,9 +47,9 @@ const CARS = {
 	"toro_verde": {"name": "Toro Verde", "class": "S", "cost": 30000, "mult": 1.8, "lane": 0.12, "hp": 640},
 	"cavallo_rosso": {"name": "Cavallo Rosso", "class": "S", "cost": 38000, "mult": 1.9, "lane": 0.13, "hp": 720},
 	"woking_sport": {"name": "Woking Sport", "class": "S", "cost": 45000, "mult": 2.0, "lane": 0.14, "hp": 720},
-	"spektr": {"name": "Spektr", "class": "S+", "cost": 80000, "mult": 2.3, "lane": 0.16, "hp": 1600},
-	"vento": {"name": "Vento", "class": "S+", "cost": 95000, "mult": 2.4, "lane": 0.17, "hp": 800},
-	"molsheim_16": {"name": "Molsheim 16", "class": "S+", "cost": 120000, "mult": 2.6, "lane": 0.18, "hp": 1500},
+	"spektr": {"name": "Spektr", "class": "S+", "cost": 80000, "keys": 2, "mult": 2.3, "lane": 0.16, "hp": 1600},
+	"vento": {"name": "Vento", "class": "S+", "cost": 95000, "keys": 3, "mult": 2.4, "lane": 0.17, "hp": 800},
+	"molsheim_16": {"name": "Molsheim 16", "class": "S+", "cost": 120000, "keys": 5, "mult": 2.6, "lane": 0.18, "hp": 1500},
 }
 const CAR_ORDER = ["pchelka", "iskra_gti", "sedan_rs", "kaze_r", "stallion_v8", "stuttgart_9",
 	"toro_verde", "cavallo_rosso", "woking_sport", "spektr", "vento", "molsheim_16"]
@@ -61,6 +61,7 @@ const LEGACY_CAR = "toro_verde"
 static func new_save() -> Dictionary:
 	return {
 		"btc": 0,
+		"keys": 0, # druga waluta: klucze z dachów ciężarówek i ucieczek przed policją
 		"best_score": 0,
 		"color": "green",
 		"owned_colors": ["green"],
@@ -76,6 +77,7 @@ static func load_save(path: String = SAVE_PATH) -> Dictionary:
 	if cfg.load(path) != OK:
 		return data
 	data["btc"] = int(cfg.get_value("wallet", "btc", 0))
+	data["keys"] = int(cfg.get_value("wallet", "keys", 0))
 	data["best_score"] = int(cfg.get_value("wallet", "best_score", 0))
 	var owned = cfg.get_value("garage", "owned_colors", ["green"])
 	data["owned_colors"] = []
@@ -105,6 +107,7 @@ static func load_save(path: String = SAVE_PATH) -> Dictionary:
 static func write_save(data: Dictionary, path: String = SAVE_PATH) -> int:
 	var cfg = ConfigFile.new()
 	cfg.set_value("wallet", "btc", data["btc"])
+	cfg.set_value("wallet", "keys", data["keys"])
 	cfg.set_value("wallet", "best_score", data["best_score"])
 	cfg.set_value("garage", "color", data["color"])
 	cfg.set_value("garage", "owned_colors", data["owned_colors"])
@@ -123,12 +126,19 @@ static func choose_car(data: Dictionary, key: String) -> bool:
 		return false
 	if not data["owned_cars"].has(key):
 		var cost = CARS[key]["cost"]
-		if data["btc"] < cost:
+		var keys = car_keys(key)
+		if data["btc"] < cost or data["keys"] < keys:
 			return false
 		data["btc"] -= cost
+		data["keys"] -= keys
 		data["owned_cars"].append(key)
 	data["car"] = key
 	return true
+
+
+# Hipersamochody wymagają też kluczy
+static func car_keys(key: String) -> int:
+	return CARS[key].get("keys", 0)
 
 
 static func car_info(data: Dictionary) -> Dictionary:
@@ -194,8 +204,9 @@ static func horsepower(data: Dictionary) -> int:
 
 # Po wypadku: monety z przejazdu trafiają do portfela, aktualizujemy rekord.
 # Zwraca ile BTC dopisano.
-static func finish_run(data: Dictionary, coins_collected: int, score: int) -> int:
+static func finish_run(data: Dictionary, coins_collected: int, score: int, keys: int = 0) -> int:
 	var earned = roundi(coins_collected * coin_multiplier(data))
 	data["btc"] += earned
+	data["keys"] += keys
 	data["best_score"] = maxi(data["best_score"], score)
 	return earned
