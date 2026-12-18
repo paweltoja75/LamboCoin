@@ -30,7 +30,7 @@ func _initialize():
 	await _frames(2)
 	_shot(main, out_dir, "toll")
 	_clear(main)
-	var p = main.spawn_static("person", 1, -14.0, main.make_person(), Logic.PERSON_SIZE)
+	var p = main.spawn_static("person", 1, -14.0, main.Props.make_person(main.rng), Logic.PERSON_SIZE)
 	p["dir"] = 1
 	p["state"] = "cross"
 	p["phase"] = 0.0

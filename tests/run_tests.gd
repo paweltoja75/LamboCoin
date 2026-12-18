@@ -680,7 +680,7 @@ func test_powerups_and_police(main):
 	clear_road(main)
 
 	# Pieszy przechodzi w poprzek; z nitro odskakuje zamiast wypadku
-	var walker = main.spawn_static("person", 0, -60.0, main.make_person(), Logic.PERSON_SIZE)
+	var walker = main.spawn_static("person", 0, -60.0, main.Props.make_person(main.rng), Logic.PERSON_SIZE)
 	walker["dir"] = 1
 	walker["state"] = "cross"
 	walker["phase"] = 0.0
@@ -689,7 +689,7 @@ func test_powerups_and_police(main):
 		await physics_frame
 	check(walker["node"].position.x > x0, "pieszy idzie w poprzek drogi")
 	clear_road(main)
-	var jogger = main.spawn_static("person", lambo.lane, -8.0, main.make_person(), Logic.PERSON_SIZE)
+	var jogger = main.spawn_static("person", lambo.lane, -8.0, main.Props.make_person(main.rng), Logic.PERSON_SIZE)
 	jogger["dir"] = 1
 	jogger["state"] = "cross"
 	jogger["phase"] = 0.0
