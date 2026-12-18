@@ -132,6 +132,16 @@ var score_label: Label
 var speed_label: Label
 var damage_label: Label
 var pause_panel: Control
+# Samouczek przy pierwszych przejazdach (dopóki rekord jest mały)
+const TUTORIAL = [
+	[1.0, "Przesuń palcem w bok = zmiana pasa"],
+	[6.0, "Przesuń w górę = skok nad barierą"],
+	[11.0, "Mijaj auta na styk = combo i BTC"],
+	[16.0, "Zakręty! Im dłużej w drifcie, tym więcej punktów"],
+	[30.0, "Zbieraj power-upy: tarcza, magnes, nitro, Tesla"],
+]
+var _tutorial_step = 0
+var tutorial_on = false
 var stats_label: Label
 var flight_label: Label
 var hint_label: Label
@@ -758,7 +768,8 @@ func setup_ui():
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	hint_label.offset_top = 260
-	hint_label.text = "Przesuń w bok = zmiana pasa\nW górę = skok\nZbierz niebieską Teslę, by latać!"
+	hint_label.text = ""
+	tutorial_on = save_data["best_score"] < 1500
 	hud.add_child(hint_label)
 
 	# Ekran po wypadku: przyciemnienie, wynik + przyciski
@@ -883,7 +894,7 @@ func _physics_process(delta):
 
 func _tick(delta):
 	if hint_label.modulate.a > 0.0:
-		hint_label.modulate.a = maxf(0.0, hint_label.modulate.a - delta * 0.2)
+		hint_label.modulate.a = maxf(0.0, hint_label.modulate.a - delta * 0.35)
 	if phase_label.modulate.a > 0.0:
 		phase_label.modulate.a = maxf(0.0, phase_label.modulate.a - delta * 0.3)
 
@@ -893,6 +904,10 @@ func _tick(delta):
 		return
 
 	time_alive += delta
+	if tutorial_on and _tutorial_step < TUTORIAL.size() and time_alive >= TUTORIAL[_tutorial_step][0]:
+		hint_label.text = TUTORIAL[_tutorial_step][1]
+		hint_label.modulate.a = 1.6
+		_tutorial_step += 1
 	apply_daylight(Logic.darkness(time_alive))
 	var night = Logic.is_night(time_alive)
 	if night != _was_night:
