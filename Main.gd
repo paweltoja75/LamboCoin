@@ -8,6 +8,7 @@ const Models = preload("res://models.gd")
 const Progression = preload("res://progression.gd")
 const CarModels = preload("res://car_models.gd")
 const Towns = preload("res://towns.gd")
+const BuildingModels = preload("res://building_models.gd")
 const GARAGE_SCENE = "res://garage.tscn"
 
 const SPAWN_Z = -150.0
@@ -75,6 +76,9 @@ var speed_camera: Node3D
 var _police_block_timer = 0.0
 var caught_by_police = false
 var siren: AudioStreamPlayer
+var engine_sound: AudioStreamPlayer
+var music: AudioStreamPlayer
+var _gear_t = 0.0
 var sfx = {} # nazwa -> AudioStreamPlayer
 var asphalt_mat: ShaderMaterial
 var grass_mat: ShaderMaterial
@@ -168,10 +172,10 @@ func setup_environment():
 	env.fog_sky_affect = 0.3
 	# Poświata (glow): neony, światła aut i słońce lekko się rozmywają
 	env.glow_enabled = true
-	env.glow_intensity = 0.7
+	env.glow_intensity = 0.45
 	env.glow_strength = 1.0
-	env.glow_bloom = 0.04
-	env.glow_hdr_threshold = 0.9
+	env.glow_bloom = 0.0
+	env.glow_hdr_threshold = 1.2
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.12
@@ -204,15 +208,14 @@ func setup_environment():
 			player.stream = load(path)
 		add_child(player)
 		sfx[n] = player
-	siren = AudioStreamPlayer.new()
-	if ResourceLoader.exists("res://assets/sounds/siren.wav"):
-		var st = load("res://assets/sounds/siren.wav").duplicate() as AudioStreamWAV
-		st.loop_mode = AudioStreamWAV.LOOP_FORWARD
-		st.loop_begin = 0
-		st.loop_end = st.data.size() / 2
-		siren.stream = st
-	siren.volume_db = -8.0
-	add_child(siren)
+	siren = looped_player("siren", -10.0)
+	# Silnik: wysokość dźwięku rośnie z prędkością; muzyka w tle
+	engine_sound = looped_player("engine", -9.0)
+	music = looped_player("music", -13.0)
+	if engine_sound.stream:
+		engine_sound.play()
+	if music.stream:
+		music.play()
 
 	# Chmury: płaskie, półprzezroczyste plamy szumu wysoko nad horyzontem
 	var cloud_mat = StandardMaterial3D.new()
@@ -258,6 +261,20 @@ func cloud_texture() -> ImageTexture:
 			img.set_pixel(x, y, Color(1, 1, 1, v))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
+
+
+func looped_player(name: String, volume_db: float) -> AudioStreamPlayer:
+	var player = AudioStreamPlayer.new()
+	var path = "res://assets/sounds/%s.wav" % name
+	if ResourceLoader.exists(path):
+		var st = load(path).duplicate() as AudioStreamWAV
+		st.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		st.loop_begin = 0
+		st.loop_end = st.data.size() / 2
+		player.stream = st
+	player.volume_db = volume_db
+	add_child(player)
+	return player
 
 
 func play_sfx(name: String, volume_db: float = 0.0, pitch: float = 1.0):
@@ -495,7 +512,27 @@ func make_building(side: int, z: float) -> Node3D:
 	var signs = t["signs"]
 	var text = signs[rng.randi_range(0, signs.size() - 1)] if rng.randf() < 0.3 else ""
 	var neons = t["neons"]
-	var b = Models.building(rng, t["walls"], neons[rng.randi_range(0, neons.size() - 1)], text, t["height"].x, t["height"].y)
+	var neon = neons[rng.randi_range(0, neons.size() - 1)]
+	var types = t["types"]
+	var key = types[rng.randi_range(0, types.size() - 1)]
+	var b: Node3D
+	if BuildingModels.exists(key):
+		# Budynek z Blendera (prawdziwe okna, gzymsy, balkony, dachy)
+		b = BuildingModels.make(key, t["walls"][rng.randi_range(0, t["walls"].size() - 1)], neon)
+		b.rotation.y = PI * 0.5 if rng.randf() < 0.5 else 0.0
+		if text != "":
+			var aabb = (b.get_child(0) as MeshInstance3D).get_aabb() if b.get_child_count() > 0 and b.get_child(0) is MeshInstance3D else AABB()
+			var board = Label3D.new()
+			board.text = text
+			board.pixel_size = 0.03
+			board.font_size = 96
+			board.outline_size = 18
+			board.modulate = neon
+			board.position = Vector3(0, aabb.end.y + 1.6 if aabb.size.y > 0 else 20.0, 0)
+			board.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+			b.add_child(board)
+	else:
+		b = Models.building(rng, t["walls"], neon, text, t["height"].x, t["height"].y)
 	b.position = Vector3(side * rng.randf_range(17.0, 21.0), 0, z + rng.randf_range(-1.5, 1.5))
 	return b
 
@@ -728,6 +765,7 @@ func apply_daylight(d: float):
 	env.fog_light_color = Color(0.75, 0.82, 0.92).lerp(Color(0.08, 0.05, 0.16), d)
 	for mat in Models.facade_materials():
 		mat.emission_energy_multiplier = lerpf(0.1, 1.6, d)
+	BuildingModels.set_night(d)
 	car_light.light_energy = lerpf(0.0, 2.0, d)
 	car_light.visible = d > 0.05
 	headlight.light_energy = lerpf(0.0, 4.0, d)
@@ -812,6 +850,7 @@ func _tick(delta):
 	lambo.ground_speed = game_speed * flow
 	camera.speed_ratio = (game_speed - START_SPEED) / (MAX_SPEED - START_SPEED)
 	effects.set_speed(1.0 if lambo.nitro_left > 0.0 or space_left > 0.0 else camera.speed_ratio)
+	update_engine_sound(delta, flow)
 	_uv_road = fmod(_uv_road - road_step / 5.0, 1.0)
 	_uv_grass = fmod(_uv_grass - road_step / 6.0, 1.0)
 	asphalt_mat.set_shader_parameter("uv_offset", Vector2(0, _uv_road))
@@ -1406,6 +1445,18 @@ func spawn_row(z: float):
 				spawn_coin(lane, z + 4.0 + i * 3.0, 0.7, 5 if big and i == 0 else 1)
 
 
+# Silnik: obroty rosną w każdym "biegu", przy zmianie biegu spadają (piłokształtnie),
+# nitro i kosmos podbijają wysokość; w locie Teslą cicho (elektryk)
+func update_engine_sound(delta: float, flow: float):
+	if engine_sound == null or engine_sound.stream == null:
+		return
+	var ratio = clampf((game_speed - START_SPEED) / (MAX_SPEED - START_SPEED), 0.0, 1.0)
+	var gear_pos = fmod(ratio * 4.0 + 0.3, 1.0) # 4 biegi na całą skalę prędkości
+	var rpm = 0.75 + gear_pos * 0.45 + ratio * 0.35 + (flow - ROAD_FLOW) * 0.2
+	engine_sound.pitch_scale = lerpf(engine_sound.pitch_scale, rpm, minf(1.0, 6.0 * delta))
+	engine_sound.volume_db = lerpf(engine_sound.volume_db, -30.0 if lambo.is_flying() else -9.0, minf(1.0, 3.0 * delta))
+
+
 # ---------- Zakręty i drift ----------
 
 func bend_offset(z: float) -> float:
@@ -1912,6 +1963,8 @@ func crash(hit: Dictionary = {}):
 	effects.crash(lambo.global_position)
 	play_sfx("crash")
 	siren.stop()
+	engine_sound.stop()
+	music.volume_db = -20.0
 	lambo.controls_enabled = false
 	var was_best = score > save_data["best_score"]
 	btc_earned = Progression.finish_run(save_data, coins_collected, score, keys_collected)

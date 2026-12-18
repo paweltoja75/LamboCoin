@@ -34,6 +34,16 @@ func _ready():
 	data = Progression.load_save(save_path)
 	browse_key = data["car"]
 	build_showroom()
+	# Muzyka w salonie
+	if ResourceLoader.exists("res://assets/sounds/music.wav"):
+		var st = load("res://assets/sounds/music.wav").duplicate() as AudioStreamWAV
+		st.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		st.loop_end = st.data.size() / 2
+		var player = AudioStreamPlayer.new()
+		player.stream = st
+		player.volume_db = -14.0
+		add_child(player)
+		player.play()
 	build_ui()
 	refresh()
 
