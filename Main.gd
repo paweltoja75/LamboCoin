@@ -858,7 +858,7 @@ func apply_daylight(d: float):
 	car_light.visible = d > 0.05
 	headlight.light_energy = lerpf(0.0, 4.0, d)
 	headlight.visible = d > 0.05
-	var asphalt_color = Color(0.25, 0.26, 0.28).lerp(Color(0.22, 0.22, 0.26), d)
+	var asphalt_color = Color(0.17, 0.175, 0.19).lerp(Color(0.2, 0.2, 0.24), d)
 	if lamp_material:
 		lamp_material.emission_energy_multiplier = lerpf(0.2, 5.0, d)
 	# Kolory miasta: horyzont, trawa, wzgórza
@@ -880,6 +880,9 @@ func apply_daylight(d: float):
 		asphalt_color = asphalt_color.lerp(Color(0.05, 0.05, 0.12), m)
 		grass_color = grass_color.lerp(Color(0.0, 0.0, 0.03), m)
 	asphalt_mat.set_shader_parameter("albedo", asphalt_color)
+	# Odbicia w lakierze: niebo, jasny horyzont, ciemna droga
+	CarModels.set_environment(sky_mat.sky_top_color.lerp(sky_mat.sky_horizon_color, 0.4) * lerpf(1.0, 0.6, d),
+		sky_mat.sky_horizon_color.lerp(Color.WHITE, 0.5 * (1.0 - d)) * lerpf(1.0, 0.8, d), asphalt_color * 0.3)
 	grass_mat.set_shader_parameter("albedo", grass_color)
 
 

@@ -38,6 +38,8 @@ func _ready():
 	Progression.apply_sound(data)
 	Progression.apply_quality(data, get_viewport())
 	browse_key = data["car"]
+	# Odbicia w lakierze w salonie: ciemny sufit, jasne pasy światła, czarna podłoga
+	CarModels.set_environment(Color(0.3, 0.32, 0.38), Color(1.0, 1.0, 1.0), Color(0.02, 0.02, 0.03))
 	build_showroom()
 	# Muzyka w salonie
 	if ResourceLoader.exists("res://assets/sounds/music.wav"):
