@@ -540,6 +540,60 @@ func make_tree(side: int, z: float) -> Node3D:
 	return tree
 
 
+# Najwyższy punkt wszystkich siatek węzła (w jego układzie, bez obrotu).
+func mesh_top(node: Node3D) -> float:
+	var top = 0.0
+	for c in node.find_children("*", "MeshInstance3D", true, false):
+		var mi = c as MeshInstance3D
+		if mi.mesh:
+			var t = mi.transform
+			var p = mi.get_parent()
+			while p != node and p is Node3D:
+				t = (p as Node3D).transform * t
+				p = p.get_parent()
+			top = maxf(top, (t * mi.mesh.get_aabb()).end.y)
+	return top if top > 0.0 else 20.0
+
+
+var _sign_back: StandardMaterial3D
+
+# Neon na dachu: ciemna tablica na dwóch słupkach + świecący napis, zwrócony w stronę drogi.
+func roof_sign(text: String, neon: Color, top: float, yaw: float) -> Node3D:
+	if _sign_back == null:
+		_sign_back = StandardMaterial3D.new()
+		_sign_back.albedo_color = Color(0.06, 0.06, 0.08)
+		_sign_back.roughness = 0.6
+	var root = Node3D.new()
+	root.position.y = top
+	root.rotation.y = yaw
+	var w = text.length() * 1.25 + 2.0
+	var back = MeshInstance3D.new()
+	var box = BoxMesh.new()
+	box.size = Vector3(w, 3.0, 0.3)
+	back.mesh = box
+	back.material_override = _sign_back
+	back.position.y = 3.2
+	back.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(back)
+	for x in [-w * 0.35, w * 0.35]:
+		var post = MeshInstance3D.new()
+		var pm = BoxMesh.new()
+		pm.size = Vector3(0.25, 1.8, 0.25)
+		post.mesh = pm
+		post.material_override = _sign_back
+		post.position = Vector3(x, 0.9, 0)
+		root.add_child(post)
+	var board = Label3D.new()
+	board.text = text
+	board.pixel_size = 0.018
+	board.font_size = 110
+	board.outline_size = 0
+	board.modulate = neon * 1.6
+	board.position = Vector3(0, 3.2, 0.17)
+	root.add_child(board)
+	return root
+
+
 func make_building(side: int, z: float) -> Node3D:
 	var t = town()
 	var signs = t["signs"]
@@ -554,16 +608,7 @@ func make_building(side: int, z: float) -> Node3D:
 		b = BuildingModels.make(key, t["walls"][rng.randi_range(0, t["walls"].size() - 1)], neon)
 		b.rotation.y = PI * 0.5 if rng.randf() < 0.5 else 0.0
 		if text != "":
-			var aabb = (b.get_child(0) as MeshInstance3D).get_aabb() if b.get_child_count() > 0 and b.get_child(0) is MeshInstance3D else AABB()
-			var board = Label3D.new()
-			board.text = text
-			board.pixel_size = 0.03
-			board.font_size = 96
-			board.outline_size = 18
-			board.modulate = neon
-			board.position = Vector3(0, aabb.end.y + 1.6 if aabb.size.y > 0 else 20.0, 0)
-			board.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-			b.add_child(board)
+			b.add_child(roof_sign(text, neon, mesh_top(b) , -b.rotation.y - side * 0.4))
 	else:
 		b = Models.building(rng, t["walls"], neon, text, t["height"].x, t["height"].y)
 	b.position = Vector3(side * rng.randf_range(17.0, 21.0), 0, z + rng.randf_range(-1.5, 1.5))
@@ -790,7 +835,7 @@ func setup_ui():
 
 	power_label = make_label(30)
 	power_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.3))
-	power_label.position = Vector2(30, 195)
+	power_label.position = Vector2(30, 140)
 	power_label.visible = false
 	hud.add_child(power_label)
 
@@ -798,7 +843,7 @@ func setup_ui():
 	phase_label.add_theme_constant_override("outline_size", 14)
 	phase_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	phase_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	phase_label.offset_top = 200
+	phase_label.offset_top = 230
 	phase_label.modulate.a = 0.0
 	phase_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hud.add_child(phase_label)
@@ -806,7 +851,7 @@ func setup_ui():
 	hint_label = make_label(30)
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	hint_label.offset_top = 260
+	hint_label.offset_top = 320
 	hint_label.text = ""
 	tutorial_on = save_data["best_score"] < 1500
 	hud.add_child(hint_label)
