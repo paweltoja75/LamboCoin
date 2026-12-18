@@ -68,6 +68,8 @@ static func new_save() -> Dictionary:
 		"levels": {"engine": 0, "gearbox": 0, "turbo": 0},
 		"car": START_CAR,
 		"owned_cars": [START_CAR],
+		"daily_day": -1, # numer dnia (od 1970) ostatniej odebranej nagrody dziennej
+		"streak": 0,
 	}
 
 
@@ -85,6 +87,8 @@ static func load_save(path: String = SAVE_PATH) -> Dictionary:
 			ms.append({"key": parts[0], "goal": int(parts[1]), "reward": int(parts[2])})
 	data["missions"] = ms
 	data["best_score"] = int(cfg.get_value("wallet", "best_score", 0))
+	data["daily_day"] = int(cfg.get_value("daily", "day", -1))
+	data["streak"] = int(cfg.get_value("daily", "streak", 0))
 	var owned = cfg.get_value("garage", "owned_colors", ["green"])
 	data["owned_colors"] = []
 	for c in owned:
@@ -119,6 +123,8 @@ static func write_save(data: Dictionary, path: String = SAVE_PATH) -> int:
 		ms.append("%s:%d:%d" % [m["key"], m["goal"], m["reward"]])
 	cfg.set_value("missions", "list", ms)
 	cfg.set_value("wallet", "best_score", data["best_score"])
+	cfg.set_value("daily", "day", data.get("daily_day", -1))
+	cfg.set_value("daily", "streak", data.get("streak", 0))
 	cfg.set_value("garage", "color", data["color"])
 	cfg.set_value("garage", "owned_colors", data["owned_colors"])
 	for key in data["levels"]:
@@ -272,3 +278,33 @@ static func complete_missions(data: Dictionary, stats: Dictionary, rng: RandomNu
 		data["missions"].erase(m)
 	ensure_missions(data, rng)
 	return done
+
+
+# ---------- Nagroda dzienna ----------
+
+# Nagrody za kolejne dni z rzędu; 7. dzień daje też klucz, potem cykl od nowa.
+const DAILY_REWARDS = [100, 150, 250, 350, 500, 700, 1000]
+const DAILY_KEY_DAY = 7
+
+
+static func today() -> int:
+	return int(Time.get_unix_time_from_system() / 86400.0)
+
+
+# Odbiera nagrodę za dzień `day`. Zwraca {} gdy już odebrana dziś,
+# inaczej {"btc", "keys", "streak"}. Przerwa > 1 dzień zeruje serię.
+static func claim_daily(data: Dictionary, day: int) -> Dictionary:
+	var last = int(data.get("daily_day", -1))
+	if day <= last:
+		return {}
+	var streak = int(data.get("streak", 0))
+	streak = streak + 1 if day == last + 1 else 1
+	if streak > DAILY_REWARDS.size():
+		streak = 1
+	var btc = DAILY_REWARDS[streak - 1]
+	var keys = 1 if streak == DAILY_KEY_DAY else 0
+	data["daily_day"] = day
+	data["streak"] = streak
+	data["btc"] += btc
+	data["keys"] += keys
+	return {"btc": btc, "keys": keys, "streak": streak}

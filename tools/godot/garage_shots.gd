@@ -21,4 +21,8 @@ func _initialize():
 			await process_frame
 		root.get_texture().get_image().save_png(out_dir.path_join(key + ".png"))
 		print("zrzut ", key)
+	garage.show_daily({"btc": 350, "keys": 0, "streak": 4})
+	for i in range(10):
+		await process_frame
+	root.get_texture().get_image().save_png(out_dir.path_join("daily.png"))
 	quit()

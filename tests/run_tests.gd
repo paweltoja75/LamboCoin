@@ -398,6 +398,21 @@ func test_garage_scene():
 	md["btc"] = 0
 	Progression.write_save(md, "user://test_missions.cfg")
 	check(Progression.load_save("user://test_missions.cfg")["missions"].size() == 3, "misje są zapisywane")
+	# Nagroda dzienna
+	var dd = Progression.new_save()
+	var r1 = Progression.claim_daily(dd, 1000)
+	check(r1["btc"] == Progression.DAILY_REWARDS[0] and dd["btc"] == r1["btc"], "pierwsza nagroda dzienna")
+	check(Progression.claim_daily(dd, 1000).is_empty(), "nagrodę dzienną odbiera się raz dziennie")
+	var r2 = Progression.claim_daily(dd, 1001)
+	check(r2["streak"] == 2 and r2["btc"] == Progression.DAILY_REWARDS[1], "seria dni rośnie")
+	check(Progression.claim_daily(dd, 1005)["streak"] == 1, "przerwa zeruje serię")
+	for d in range(1006, 1012):
+		Progression.claim_daily(dd, d)
+	check(dd["streak"] == Progression.DAILY_KEY_DAY and dd["keys"] == 1, "7. dzień daje klucz")
+	check(Progression.claim_daily(dd, 1012)["streak"] == 1, "po 7 dniach cykl od nowa")
+	Progression.write_save(dd, "user://test_missions.cfg")
+	var dl = Progression.load_save("user://test_missions.cfg")
+	check(dl["daily_day"] == 1012 and dl["streak"] == 1, "nagroda dzienna jest zapisywana")
 	var rich = Progression.new_save()
 	rich["btc"] = 200000
 	check(not Progression.choose_car(rich, "molsheim_16") and rich["btc"] == 200000, "hipersamochód wymaga też kluczy")
