@@ -22,6 +22,7 @@ var shop_btc_label: Label
 var drive_button: Button
 var car_name_label: Label
 var keys_label: Label
+var missions_label: Label
 var class_badge: Label
 var status_label: Label
 var stat_bars: Dictionary
@@ -75,6 +76,7 @@ func build_showroom():
 	logo.outline_size = 20
 	logo.modulate = Color(1.0, 0.8, 0.1)
 	logo.position = Vector3(0, 4.3, -6.8)
+	logo.visible = false # logo jest w górnym pasku, tu zasłaniałoby misje
 	add_child(logo)
 
 	# Obrotowa platforma ze świecącą krawędzią
@@ -164,6 +166,15 @@ func build_ui():
 	best_label = label("", 24, Color(0.75, 0.75, 0.8))
 	best_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	wallet.add_child(best_label)
+
+	# Misje pod górnym paskiem
+	missions_label = label("", 22, Color(0.9, 0.9, 0.95))
+	missions_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	missions_label.offset_left = 30
+	missions_label.offset_right = -30
+	missions_label.offset_top = 200
+	missions_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	menu.add_child(missions_label)
 
 	# Karta auta: klasa, nazwa, paski parametrów, pozycja na liście
 	var card = PanelContainer.new()
@@ -304,6 +315,12 @@ func refresh():
 	var owned = data["owned_cars"].has(browse_key)
 	var idx = Progression.CAR_ORDER.find(browse_key)
 	keys_label.text = "KLUCZE: %d" % data["keys"]
+	var mrng = RandomNumberGenerator.new()
+	Progression.ensure_missions(data, mrng)
+	var lines = "MISJE:"
+	for m in data["missions"]:
+		lines += "\n• %s  (₿ %d)" % [Progression.mission_text(m), m["reward"]]
+	missions_label.text = lines
 	car_name_label.text = info["name"]
 	class_badge.text = info["class"]
 	class_badge.get_parent().add_theme_stylebox_override("panel", panel_style(CLASS_COLORS[info["class"]], 0))

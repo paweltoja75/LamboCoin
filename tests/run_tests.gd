@@ -387,6 +387,17 @@ func test_garage_scene():
 	garage.browse(1)
 	check(garage.browse_key == "iskra_gti" and garage.car_name_label.text.contains("Iskra") and garage.drive_button.text.contains("500"), "strzałka pokazuje następne auto z ceną")
 	check(not garage.drive_or_buy() and garage.data["car"] == Progression.START_CAR, "bez BTC nie da się kupić auta")
+	var md = Progression.new_save()
+	var mr = RandomNumberGenerator.new()
+	Progression.ensure_missions(md, mr)
+	check(md["missions"].size() == 3, "zawsze 3 misje")
+	var first = md["missions"][0]
+	var before_btc = md["btc"]
+	var done = Progression.complete_missions(md, {first["key"]: first["goal"]}, mr)
+	check(done.size() >= 1 and md["btc"] >= before_btc + first["reward"] and md["missions"].size() == 3, "wykonana misja daje BTC i losuje się nowa")
+	md["btc"] = 0
+	Progression.write_save(md, "user://test_missions.cfg")
+	check(Progression.load_save("user://test_missions.cfg")["missions"].size() == 3, "misje są zapisywane")
 	var rich = Progression.new_save()
 	rich["btc"] = 200000
 	check(not Progression.choose_car(rich, "molsheim_16") and rich["btc"] == 200000, "hipersamochód wymaga też kluczy")
@@ -494,7 +505,7 @@ func test_game_scene():
 	check(main.game_over_panel.visible and main.find_child("GarageButton", true, false) != null, "po wypadku: przyciski JESZCZE RAZ i GARAŻ")
 	check(main.find_child("PauseButton", true, false) != null and main.speed_label.text.contains("km/h"), "HUD: pauza i prędkościomierz")
 	var saved = Progression.load_save(TEST_SAVE)
-	check(saved["btc"] == 90 + main.btc_earned and main.btc_earned >= 1, "zebrane BTC trafiają do garażu")
+	check(saved["btc"] == 90 + main.btc_earned + main.mission_bonus and main.btc_earned >= 1, "zebrane BTC trafiają do garażu")
 	main.queue_free()
 
 

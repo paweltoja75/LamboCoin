@@ -78,6 +78,12 @@ static func load_save(path: String = SAVE_PATH) -> Dictionary:
 		return data
 	data["btc"] = int(cfg.get_value("wallet", "btc", 0))
 	data["keys"] = int(cfg.get_value("wallet", "keys", 0))
+	var ms = []
+	for line in cfg.get_value("missions", "list", []):
+		var parts = str(line).split(":")
+		if parts.size() == 3 and MISSIONS.has(parts[0]):
+			ms.append({"key": parts[0], "goal": int(parts[1]), "reward": int(parts[2])})
+	data["missions"] = ms
 	data["best_score"] = int(cfg.get_value("wallet", "best_score", 0))
 	var owned = cfg.get_value("garage", "owned_colors", ["green"])
 	data["owned_colors"] = []
@@ -108,6 +114,10 @@ static func write_save(data: Dictionary, path: String = SAVE_PATH) -> int:
 	var cfg = ConfigFile.new()
 	cfg.set_value("wallet", "btc", data["btc"])
 	cfg.set_value("wallet", "keys", data["keys"])
+	var ms = []
+	for m in data.get("missions", []):
+		ms.append("%s:%d:%d" % [m["key"], m["goal"], m["reward"]])
+	cfg.set_value("missions", "list", ms)
 	cfg.set_value("wallet", "best_score", data["best_score"])
 	cfg.set_value("garage", "color", data["color"])
 	cfg.set_value("garage", "owned_colors", data["owned_colors"])
@@ -210,3 +220,55 @@ static func finish_run(data: Dictionary, coins_collected: int, score: int, keys:
 	data["keys"] += keys
 	data["best_score"] = maxi(data["best_score"], score)
 	return earned
+
+
+# ---------- Misje: 3 naraz, nagroda w BTC, po wykonaniu losuje się nowa ----------
+
+const MISSIONS = {
+	"overtake": {"text": "Wyprzedź %d aut w jednym przejeździe", "goals": [25, 50, 90], "reward": [40, 90, 180]},
+	"coins": {"text": "Zbierz %d monet w jednym przejeździe", "goals": [15, 30, 50], "reward": [40, 90, 180]},
+	"near": {"text": "Minij %d aut na styk", "goals": [5, 12, 25], "reward": [50, 110, 220]},
+	"escape": {"text": "Ucieknij policji %d raz(y)", "goals": [1, 2, 3], "reward": [80, 160, 300]},
+	"score": {"text": "Zdobądź %d punktów", "goals": [1500, 4000, 8000], "reward": [50, 120, 250]},
+	"keys": {"text": "Zbierz %d klucz(e)", "goals": [1, 2, 4], "reward": [60, 130, 260]},
+}
+
+
+static func new_mission(rng: RandomNumberGenerator, exclude: Array) -> Dictionary:
+	var keys = []
+	for k in MISSIONS:
+		if not exclude.has(k):
+			keys.append(k)
+	var key = keys[rng.randi_range(0, keys.size() - 1)]
+	var tier = rng.randi_range(0, 2)
+	return {"key": key, "goal": MISSIONS[key]["goals"][tier], "reward": MISSIONS[key]["reward"][tier]}
+
+
+static func mission_text(m: Dictionary) -> String:
+	return MISSIONS[m["key"]]["text"] % m["goal"]
+
+
+static func ensure_missions(data: Dictionary, rng: RandomNumberGenerator):
+	if not data.has("missions"):
+		data["missions"] = []
+	while data["missions"].size() < 3:
+		var used = []
+		for m in data["missions"]:
+			used.append(m["key"])
+		data["missions"].append(new_mission(rng, used))
+
+
+# stats: {overtake, coins, near, escape, score, keys} z jednego przejazdu.
+# Zwraca listę wykonanych misji (już wypłaconych i zastąpionych nowymi).
+static func complete_missions(data: Dictionary, stats: Dictionary, rng: RandomNumberGenerator) -> Array:
+	ensure_missions(data, rng)
+	var done = []
+	for i in range(data["missions"].size()):
+		var m = data["missions"][i]
+		if stats.get(m["key"], 0) >= m["goal"]:
+			data["btc"] += m["reward"]
+			done.append(m)
+	for m in done:
+		data["missions"].erase(m)
+	ensure_missions(data, rng)
+	return done

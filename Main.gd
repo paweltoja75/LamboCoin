@@ -118,6 +118,7 @@ const SPACE_TIME = 12.0
 # Uszkodzenia i klucze
 var damage = 0
 var keys_collected = 0
+var mission_bonus = 0 # BTC za misje wykonane w tym przejeździe
 var damage_smoke: CPUParticles3D
 var _convoy_cooldown = 0
 const SPACE_FLOW = 3.0
@@ -2097,11 +2098,17 @@ func crash(hit: Dictionary = {}):
 	lambo.controls_enabled = false
 	var was_best = score > save_data["best_score"]
 	btc_earned = Progression.finish_run(save_data, coins_collected, score, keys_collected)
+	var done = Progression.complete_missions(save_data, {"overtake": overtaken, "coins": coins_collected, "near": near_misses,
+		"escape": escapes, "score": score, "keys": keys_collected}, rng)
+	var mission_text = ""
+	for m in done:
+		mission_bonus += m["reward"]
+		mission_text += "\nMISJA: %s  +%d BTC" % [Progression.mission_text(m), m["reward"]]
 	Progression.write_save(save_data, save_path)
 	var reason = "ZŁAPANY PRZEZ POLICJĘ!" if caught_by_police else ("Auto rozbite od otarć!" if hit.is_empty() and not caught_by_police else "Wypadek na autostradzie!")
 	game_over_label.text = "REKT!\n%s\n\nWynik: %d%s\nWyprzedzone auta: %d  (na styk: %d)\nUcieczki przed policją: %d\n+%d BTC  (razem ₿ %d)%s" % [
 		reason, score, "  NOWY REKORD!" if was_best and score > 0 else "", overtaken, near_misses, escapes, btc_earned, save_data["btc"],
-		"\n+%d klucz(e)  (razem %d)" % [keys_collected, save_data["keys"]] if keys_collected > 0 else ""]
+		("\n+%d klucz(e)  (razem %d)" % [keys_collected, save_data["keys"]] if keys_collected > 0 else "") + mission_text]
 	game_over_label.visible = true
 	game_over_panel.visible = true
 	game_over_panel.get_parent().get_node("Dim").visible = true
