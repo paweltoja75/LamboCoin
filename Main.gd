@@ -63,6 +63,10 @@ var events_enabled = true # roboty/bramki/piesi losowo (testy wyłączają)
 var _works_lane = 0
 var _road_step = 0.0
 var tolls_passed = 0
+var distance_m = 0.0
+var daily_route = false
+var contract_done = {}
+var daily_bonus = 0
 var _rows_spawned = 0
 var _sky_lane = 1
 var _was_night = false
@@ -174,6 +178,11 @@ var coin_sound: AudioStreamPlayer
 
 func _ready():
 	rng.randomize()
+	daily_route = Progression.daily_run
+	Progression.daily_run = false
+	if daily_route:
+		# Trasa dnia: ten sam ciąg losowań (układ aut, zdarzeń) przez cały dzień
+		rng.seed = Progression.daily_seed(Progression.today())
 	save_data = Progression.load_save(save_path)
 	Progression.apply_sound(save_data)
 	Progression.apply_quality(save_data, get_viewport())
@@ -1120,6 +1129,8 @@ func _tick(delta):
 		camera.boost = 1.0
 	var road_step = step * flow
 	_road_step = road_step
+	if not is_game_over:
+		distance_m += road_step
 	lambo.ground_speed = game_speed * flow
 	camera.speed_ratio = (game_speed - START_SPEED) / (MAX_SPEED - START_SPEED)
 	effects.set_speed(1.0 if lambo.nitro_left > 0.0 or space_left > 0.0 else camera.speed_ratio)
@@ -1710,6 +1721,7 @@ func _notification(what):
 
 
 func restart():
+	Progression.daily_run = daily_route
 	get_tree().reload_current_scene()
 
 
@@ -2335,7 +2347,17 @@ func crash(hit: Dictionary = {}):
 	btc_earned = Progression.finish_run(save_data, coins_collected, score, keys_collected)
 	var done = Progression.complete_missions(save_data, {"overtake": overtaken, "coins": coins_collected, "near": near_misses,
 		"escape": escapes, "score": score, "keys": keys_collected}, rng)
+	contract_done = Progression.update_contract(save_data, {"distance": distance_m, "overtake": overtaken, "escape": escapes,
+		"tolls": tolls_passed, "near": near_misses}, rng)
+	if daily_route:
+		daily_bonus = Progression.finish_daily_route(save_data, Progression.today(), score)
 	var mission_text = ""
+	if not contract_done.is_empty():
+		mission_bonus += contract_done["reward"]
+		mission_text += "\nKONTRAKT WYKONANY!  +%d BTC" % contract_done["reward"] + ("  +%d klucz" % contract_done["keys"] if contract_done["keys"] > 0 else "")
+	if daily_route:
+		mission_bonus += daily_bonus
+		mission_text += "\nTRASA DNIA: rekord dnia %d%s" % [save_data["daily_best"], ("  +%d BTC" % daily_bonus) if daily_bonus > 0 else ""]
 	for m in done:
 		mission_bonus += m["reward"]
 		mission_text += "\nMISJA: %s  +%d BTC" % [Progression.mission_text(m), m["reward"]]

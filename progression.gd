@@ -71,6 +71,9 @@ static func new_save() -> Dictionary:
 		"daily_day": -1, # numer dnia (od 1970) ostatniej odebranej nagrody dziennej
 		"streak": 0,
 		"sound": true,
+		"contract": {},
+		"daily_best_day": -1,
+		"daily_best": 0,
 		"quality": "high", # "high" albo "low" (słabsze telefony)
 	}
 
@@ -92,6 +95,12 @@ static func load_save(path: String = SAVE_PATH) -> Dictionary:
 	data["daily_day"] = int(cfg.get_value("daily", "day", -1))
 	data["streak"] = int(cfg.get_value("daily", "streak", 0))
 	data["sound"] = bool(cfg.get_value("settings", "sound", true))
+	var cparts = str(cfg.get_value("contract", "value", "")).split(":")
+	data["contract"] = {}
+	if cparts.size() == 5 and CONTRACTS.has(cparts[0]):
+		data["contract"] = {"key": cparts[0], "goal": int(cparts[1]), "progress": int(cparts[2]), "reward": int(cparts[3]), "keys": int(cparts[4])}
+	data["daily_best_day"] = int(cfg.get_value("daily", "best_day", -1))
+	data["daily_best"] = int(cfg.get_value("daily", "best", 0))
 	var q = str(cfg.get_value("settings", "quality", "high"))
 	data["quality"] = q if q in ["high", "low"] else "high"
 	var owned = cfg.get_value("garage", "owned_colors", ["green"])
@@ -131,6 +140,10 @@ static func write_save(data: Dictionary, path: String = SAVE_PATH) -> int:
 	cfg.set_value("daily", "day", data.get("daily_day", -1))
 	cfg.set_value("daily", "streak", data.get("streak", 0))
 	cfg.set_value("settings", "sound", data.get("sound", true))
+	var c = data.get("contract", {})
+	cfg.set_value("contract", "value", "%s:%d:%d:%d:%d" % [c["key"], c["goal"], c["progress"], c["reward"], c["keys"]] if not c.is_empty() else "")
+	cfg.set_value("daily", "best_day", data.get("daily_best_day", -1))
+	cfg.set_value("daily", "best", data.get("daily_best", 0))
 	cfg.set_value("settings", "quality", data.get("quality", "high"))
 	cfg.set_value("garage", "color", data["color"])
 	cfg.set_value("garage", "owned_colors", data["owned_colors"])
@@ -337,3 +350,73 @@ static func apply_sound(data: Dictionary):
 static func apply_quality(data: Dictionary, viewport: Viewport):
 	var low = data.get("quality", "high") == "low"
 	viewport.scaling_3d_scale = 0.7 if low else 1.0
+
+
+# ---------- Kontrakty: długie zadania na wiele przejazdów ----------
+
+# stat: która statystyka z przejazdu się liczy; scale: dzielnik do tekstu (metry -> km)
+const CONTRACTS = {
+	"distance": {"text": "Przejedź łącznie %s km", "stat": "distance", "scale": 1000, "goals": [5, 10, 20], "reward": [600, 1200, 2500], "keys": [0, 1, 1]},
+	"overtake": {"text": "Wyprzedź łącznie %s aut", "stat": "overtake", "scale": 1, "goals": [300, 600, 1200], "reward": [500, 1000, 2200], "keys": [0, 0, 1]},
+	"escape": {"text": "Ucieknij policji łącznie %s razy", "stat": "escape", "scale": 1, "goals": [3, 6, 10], "reward": [700, 1400, 2600], "keys": [1, 1, 2]},
+	"tolls": {"text": "Przejedź przez %s bramek", "stat": "tolls", "scale": 1, "goals": [3, 6, 10], "reward": [500, 1000, 2000], "keys": [0, 1, 1]},
+	"near": {"text": "Minij łącznie %s aut na styk", "stat": "near", "scale": 1, "goals": [60, 120, 250], "reward": [600, 1200, 2400], "keys": [0, 1, 1]},
+}
+
+
+static func new_contract(rng: RandomNumberGenerator, exclude: String = "") -> Dictionary:
+	var keys = CONTRACTS.keys()
+	keys.erase(exclude)
+	var key = keys[rng.randi_range(0, keys.size() - 1)]
+	var c = CONTRACTS[key]
+	var tier = rng.randi_range(0, 2)
+	return {"key": key, "goal": c["goals"][tier] * c["scale"], "progress": 0, "reward": c["reward"][tier], "keys": c["keys"][tier]}
+
+
+static func ensure_contract(data: Dictionary, rng: RandomNumberGenerator):
+	if data.get("contract", {}).is_empty():
+		data["contract"] = new_contract(rng)
+
+
+static func contract_text(c: Dictionary) -> String:
+	var info = CONTRACTS[c["key"]]
+	var sc = info["scale"]
+	var goal = str(c["goal"] / sc)
+	var prog = ("%.1f" % (c["progress"] / float(sc))) if sc > 1 else str(c["progress"])
+	var reward = "₿ %d" % c["reward"] + (" + %d klucz" % c["keys"] if c["keys"] > 0 else "")
+	return "%s  (%s/%s)  %s" % [info["text"] % goal, prog, goal, reward]
+
+
+# Dodaje wynik przejazdu do kontraktu. Gdy wykonany: wypłata i nowy kontrakt; zwraca wykonany (albo {}).
+static func update_contract(data: Dictionary, stats: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
+	ensure_contract(data, rng)
+	var c = data["contract"]
+	c["progress"] = mini(c["goal"], c["progress"] + int(stats.get(CONTRACTS[c["key"]]["stat"], 0)))
+	if c["progress"] < c["goal"]:
+		return {}
+	data["btc"] += c["reward"]
+	data["keys"] += c["keys"]
+	data["contract"] = new_contract(rng, c["key"])
+	return c
+
+
+# ---------- Trasa dnia: ten sam układ drogi dla wszystkich przez cały dzień ----------
+
+const DAILY_ROUTE_BONUS = 150 # za pierwszy przejazd trasy dnia
+static var daily_run = false   # garaż ustawia przed startem gry
+
+
+static func daily_seed(day: int) -> int:
+	return day * 7919 + 1337
+
+
+# Zapisuje wynik trasy dnia; zwraca bonus BTC (tylko za pierwszy przejazd danego dnia).
+static func finish_daily_route(data: Dictionary, day: int, score: int) -> int:
+	var bonus = 0
+	if int(data.get("daily_best_day", -1)) != day:
+		data["daily_best_day"] = day
+		data["daily_best"] = 0
+		bonus = DAILY_ROUTE_BONUS
+		data["btc"] += bonus
+	data["daily_best"] = maxi(int(data["daily_best"]), score)
+	return bonus
