@@ -148,6 +148,20 @@ var flight_label: Label
 var hint_label: Label
 var phase_label: Label
 var game_over_label: Label
+var go_title: Label
+var go_reason: Label
+var go_score: Label
+var go_record: Label
+var go_btc: Label
+var go_goal: Label
+var go_goal_bar: ProgressBar
+var go_tip: Label
+# Podpowiedzi po wypadku (zależnie od powodu)
+const CRASH_TIPS = {
+	"car": ["Zmieniaj pas wcześniej, zanim auto będzie tuż przed Tobą.", "Ominięcie auta na styk daje combo i BTC.", "Tarcza z power-upu przyjmie jedno uderzenie."],
+	"wear": ["Otarcia psują auto: 3 otarcia i koniec. Nie zjeżdżaj na pas obok auta.", "Nitro taranuje auta bez szkody."],
+	"police": ["Policja hamuje przed Tobą: zjedź na wolny pas od razu.", "Wytrzymaj 22 s pościgu: +25 BTC i klucz."],
+}
 var game_over_panel: Control
 var coin_sound: AudioStreamPlayer
 
@@ -815,12 +829,68 @@ func setup_ui():
 	game_over_panel.visible = false
 	hud.add_child(game_over_panel)
 
-	game_over_label = make_label(42)
+	# Karta wyniku: tytuł, powód, duży wynik, statystyki, BTC, cel (następne auto), podpowiedź
+	var card = PanelContainer.new()
+	card.name = "GameOverCard"
+	var cs = StyleBoxFlat.new()
+	cs.bg_color = Color(0.06, 0.07, 0.1, 0.94)
+	cs.set_corner_radius_all(28)
+	cs.border_color = Color(0.9, 0.2, 0.2)
+	cs.set_border_width_all(3)
+	cs.content_margin_left = 28
+	cs.content_margin_right = 28
+	cs.content_margin_top = 22
+	cs.content_margin_bottom = 22
+	card.add_theme_stylebox_override("panel", cs)
+	game_over_panel.add_child(card)
+	var col = VBoxContainer.new()
+	col.add_theme_constant_override("separation", 8)
+	card.add_child(col)
+	go_title = make_label(70)
+	go_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	go_title.add_theme_color_override("font_color", Color(1.0, 0.3, 0.25))
+	col.add_child(go_title)
+	go_reason = make_label(26)
+	go_reason.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	go_reason.add_theme_color_override("font_color", Color(0.8, 0.8, 0.85))
+	col.add_child(go_reason)
+	go_score = make_label(80)
+	go_score.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(go_score)
+	go_record = make_label(28)
+	go_record.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	go_record.add_theme_color_override("font_color", Color(1.0, 0.8, 0.2))
+	col.add_child(go_record)
+	game_over_label = make_label(24)
 	game_over_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	game_over_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	game_over_label.custom_minimum_size.x = 600
+	game_over_label.custom_minimum_size.x = 540
 	game_over_label.visible = false
-	game_over_panel.add_child(game_over_label)
+	col.add_child(game_over_label)
+	go_btc = make_label(42)
+	go_btc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	go_btc.add_theme_color_override("font_color", Color(1.0, 0.78, 0.15))
+	col.add_child(go_btc)
+	go_goal = make_label(22)
+	go_goal.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(go_goal)
+	go_goal_bar = ProgressBar.new()
+	go_goal_bar.show_percentage = false
+	go_goal_bar.custom_minimum_size = Vector2(0, 16)
+	var bg = StyleBoxFlat.new()
+	bg.bg_color = Color(0.18, 0.18, 0.24)
+	bg.set_corner_radius_all(8)
+	var fill = StyleBoxFlat.new()
+	fill.bg_color = Color(0.3, 0.85, 0.3)
+	fill.set_corner_radius_all(8)
+	go_goal_bar.add_theme_stylebox_override("background", bg)
+	go_goal_bar.add_theme_stylebox_override("fill", fill)
+	col.add_child(go_goal_bar)
+	go_tip = make_label(22)
+	go_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	go_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	go_tip.add_theme_color_override("font_color", Color(0.55, 0.9, 1.0))
+	col.add_child(go_tip)
 
 	var again = make_button("JESZCZE RAZ", Color(0.1, 0.75, 0.25))
 	again.name = "AgainButton"
@@ -2132,15 +2202,30 @@ func crash(hit: Dictionary = {}):
 		mission_bonus += m["reward"]
 		mission_text += "\nMISJA: %s  +%d BTC" % [Progression.mission_text(m), m["reward"]]
 	Progression.write_save(save_data, save_path)
-	var reason = "ZŁAPANY PRZEZ POLICJĘ!" if caught_by_police else ("Auto rozbite od otarć!" if hit.is_empty() and not caught_by_police else "Wypadek na autostradzie!")
-	game_over_label.text = "REKT!\n%s\n\nWynik: %d%s\nWyprzedzone auta: %d  (na styk: %d)\nUcieczki przed policją: %d\n+%d BTC  (razem ₿ %d)%s" % [
-		reason, score, "  NOWY REKORD!" if was_best and score > 0 else "", overtaken, near_misses, escapes, btc_earned, save_data["btc"],
+	var kind = "police" if caught_by_police else ("wear" if hit.is_empty() else "car")
+	var reason = {"police": "Złapany przez policję", "wear": "Auto rozbite od otarć", "car": "Wypadek na autostradzie"}[kind]
+	go_title.text = "BUSTED!" if kind == "police" else "REKT!"
+	go_reason.text = reason
+	go_score.text = str(score)
+	go_record.text = "NOWY REKORD!" if was_best and score > 0 else "Rekord: %d" % save_data["best_score"]
+	game_over_label.text = "Wyprzedzone: %d  •  Na styk: %d  •  Ucieczki: %d%s" % [overtaken, near_misses, escapes,
 		("\n+%d klucz(e)  (razem %d)" % [keys_collected, save_data["keys"]] if keys_collected > 0 else "") + mission_text]
+	go_btc.text = "+%d BTC   (₿ %d)" % [btc_earned + mission_bonus, save_data["btc"]]
+	var goal = Progression.next_car_goal(save_data)
+	go_goal_bar.visible = not goal.is_empty()
+	if goal.is_empty():
+		go_goal.text = "Masz wszystkie auta!"
+	else:
+		go_goal.text = ("Stać Cię na %s! Kup w garażu." % goal["name"]) if goal["missing"] == 0 else "Do auta %s brakuje ₿ %d" % [goal["name"], goal["missing"]]
+		go_goal_bar.value = 100.0 * minf(1.0, float(save_data["btc"]) / maxf(1.0, goal["cost"]))
+	var tips = CRASH_TIPS[kind]
+	go_tip.text = "Wskazówka: " + tips[rng.randi() % tips.size()]
 	game_over_label.visible = true
 	game_over_panel.visible = true
 	game_over_panel.get_parent().get_node("Dim").visible = true
 	hint_label.visible = false
 	phase_label.visible = false
+	speed_label.visible = false
 
 
 func update_stats():

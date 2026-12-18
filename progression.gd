@@ -160,6 +160,15 @@ static func choose_car(data: Dictionary, key: String) -> bool:
 
 
 # Hipersamochody wymagają też kluczy
+# Najtańsze auto, którego gracz jeszcze nie ma (cel do odłożenia), albo {} gdy ma wszystkie.
+static func next_car_goal(data: Dictionary) -> Dictionary:
+	for key in CAR_ORDER:
+		if not data["owned_cars"].has(key):
+			var c = CARS[key]
+			return {"key": key, "name": c["name"], "cost": c["cost"], "missing": maxi(0, c["cost"] - data["btc"])}
+	return {}
+
+
 static func car_keys(key: String) -> int:
 	return CARS[key].get("keys", 0)
 

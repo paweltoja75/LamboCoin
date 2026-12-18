@@ -417,6 +417,8 @@ func test_garage_scene():
 		Progression.claim_daily(dd, d)
 	check(dd["streak"] == Progression.DAILY_KEY_DAY and dd["keys"] == 1, "7. dzień daje klucz")
 	check(Progression.claim_daily(dd, 1012)["streak"] == 1, "po 7 dniach cykl od nowa")
+	var goal = Progression.next_car_goal(Progression.new_save())
+	check(goal["key"] == "iskra_gti" and goal["missing"] == 500, "cel: najtańsze nieposiadane auto")
 	Progression.write_save(dd, "user://test_missions.cfg")
 	var dl = Progression.load_save("user://test_missions.cfg")
 	check(dl["daily_day"] == 1012 and dl["streak"] == 1, "nagroda dzienna jest zapisywana")
@@ -529,6 +531,8 @@ func test_game_scene():
 		await physics_frame
 	check(main.is_game_over, "wjechanie w auto kończy grę")
 	check(main.game_over_label.visible, "pokazuje się ekran REKT")
+	check(main.go_title.text == "REKT!" and main.go_score.text == str(main.score) and main.go_tip.text.begins_with("Wskazówka"), "karta wyniku: tytuł, wynik, wskazówka")
+	check(main.go_goal.text.contains("brakuje") or main.go_goal.text.contains("Stać"), "karta wyniku pokazuje cel: następne auto")
 	check(not lambo.controls_enabled, "po wypadku sterowanie jest wyłączone")
 	check(main.game_over_panel.visible and main.find_child("GarageButton", true, false) != null, "po wypadku: przyciski JESZCZE RAZ i GARAŻ")
 	check(main.find_child("PauseButton", true, false) != null and main.speed_label.text.contains("km/h"), "HUD: pauza i prędkościomierz")
