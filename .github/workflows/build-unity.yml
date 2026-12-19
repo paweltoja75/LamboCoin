@@ -1,0 +1,132 @@
+name: Build Unity APK
+
+# Wersja gry w Unity (folder unity/). Do builda potrzebna jest licencja Unity w sekretach repozytorium:
+#   UNITY_LICENSE  – cała zawartość pliku Unity_lic.ulf (licencja Personal z Unity Hub)
+#   UNITY_EMAIL    – e-mail konta Unity
+#   UNITY_PASSWORD – hasło konta Unity
+# Bez sekretów workflow kończy się ostrzeżeniem i nie buduje APK.
+# Bezpośrednie linki do APK:
+#   main:  https://github.com/paweltoja75/LamboCoin/releases/download/unity-latest/LamboCoin-Unity.apk
+#   PR N:  https://github.com/paweltoja75/LamboCoin/releases/download/unity-pr-N/LamboCoin-Unity.apk
+
+on:
+  push:
+    branches: [ "main" ]
+    paths: [ "unity/**", ".github/workflows/build-unity.yml" ]
+  pull_request:
+    paths: [ "unity/**", ".github/workflows/build-unity.yml" ]
+  workflow_dispatch:
+
+concurrency:
+  group: unity-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      built: ${{ steps.lic.outputs.ok }}
+    steps:
+      - name: Check Unity license secrets
+        id: lic
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+        run: |
+          if [ -z "$UNITY_LICENSE" ] || [ -z "$UNITY_EMAIL" ]; then
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Brak sekretów UNITY_LICENSE / UNITY_EMAIL / UNITY_PASSWORD – APK z Unity nie zostanie zbudowany."
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Free disk space
+        if: steps.lic.outputs.ok == 'true'
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: false
+          large-packages: false
+
+      - name: Checkout
+        if: steps.lic.outputs.ok == 'true'
+        uses: actions/checkout@v4
+
+      - name: Cache Library
+        if: steps.lic.outputs.ok == 'true'
+        uses: actions/cache@v4
+        with:
+          path: unity/Library
+          key: Library-Android-${{ hashFiles('unity/Packages/**', 'unity/ProjectSettings/**') }}-${{ hashFiles('unity/Assets/**') }}
+          restore-keys: |
+            Library-Android-${{ hashFiles('unity/Packages/**', 'unity/ProjectSettings/**') }}-
+            Library-Android-
+
+      - name: Build APK (GameCI)
+        if: steps.lic.outputs.ok == 'true'
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+        with:
+          projectPath: unity
+          targetPlatform: Android
+          unityVersion: 6000.3.31f1
+          customImage: unityci/editor:ubuntu-6000.3.31f1-android-4
+          buildMethod: LamboCoin.EditorTools.LamboBuild.BuildAndroid
+          buildName: LamboCoin
+          buildsPath: build
+          androidExportType: androidPackage
+          versioning: None
+
+      - name: Collect APK
+        if: steps.lic.outputs.ok == 'true'
+        run: |
+          APK=$(find build -name "*.apk" | head -n 1)
+          echo "APK: $APK"
+          test -n "$APK"
+          mkdir -p out
+          cp "$APK" out/LamboCoin-Unity.apk
+          ls -la out
+
+      - name: Upload APK artifact
+        if: steps.lic.outputs.ok == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LamboCoin-Unity-APK
+          path: out/LamboCoin-Unity.apk
+
+  publish-apk:
+    needs: build-android
+    runs-on: ubuntu-latest
+    if: needs.build-android.outputs.built == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    permissions:
+      contents: write
+    steps:
+      - name: Download APK
+        uses: actions/download-artifact@v4
+        with:
+          name: LamboCoin-Unity-APK
+          path: out
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            TAG="unity-pr-${{ github.event.pull_request.number }}"
+            SHA="${{ github.event.pull_request.head.sha }}"
+            TITLE="Unity: testowa wersja z PR #${{ github.event.pull_request.number }}"
+          else
+            TAG="unity-latest"
+            SHA="${{ github.sha }}"
+            TITLE="Unity: najnowsza wersja (main)"
+          fi
+          gh release delete "$TAG" --cleanup-tag --yes || true
+          gh release create "$TAG" out/LamboCoin-Unity.apk --prerelease --target "$SHA" \
+            --title "$TITLE" --notes "Build z commita $SHA. Pobierz: LamboCoin-Unity.apk"
+          echo "APK: https://github.com/${{ github.repository }}/releases/download/$TAG/LamboCoin-Unity.apk" >> "$GITHUB_STEP_SUMMARY"
